@@ -24,13 +24,15 @@
         const d = event.date || '';
         const dm = d.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
         if (dm) {
-            const y = parseInt(dm[3]) > 50 ? 1900 + parseInt(dm[3]) : 2000 + parseInt(dm[3]);
+            const yrRaw = parseInt(dm[3], 10);
+            const y = yrRaw < 100 ? (yrRaw > 50 ? 1900 + yrRaw : 2000 + yrRaw) : yrRaw;
             start = new Date(y, parseInt(dm[1]) - 1, parseInt(dm[2]) || 1);
             end = new Date(start);
             end.setHours(end.getHours() + 1);
         }
-        const fmt = d => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '').slice(0, 15);
-        const ics = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nDTSTART:${fmt(start)}\r\nDTEND:${fmt(end)}\r\nSUMMARY:${title}\r\nDESCRIPTION:${desc}\r\nURL:${link}\r\nEND:VEVENT\r\nEND:VCALENDAR`;
+        // Trailing Z marks the time as UTC; without it calendar apps read it as local time.
+        const fmt = d => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '').slice(0, 15) + 'Z';
+        const ics = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//UMBC Food Radar//EN\r\nBEGIN:VEVENT\r\nDTSTART:${fmt(start)}\r\nDTEND:${fmt(end)}\r\nSUMMARY:${title}\r\nDESCRIPTION:${desc}\r\nURL:${link}\r\nEND:VEVENT\r\nEND:VCALENDAR`;
         return 'data:text/calendar;charset=utf-8,' + encodeURIComponent(ics);
     }
 
