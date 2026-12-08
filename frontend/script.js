@@ -241,7 +241,15 @@
     if (monthMatch) {
       const mo = monthNames[monthMatch[1].toLowerCase().slice(0, 3)];
       const day = parseInt(monthMatch[2], 10);
-      const yr = monthMatch[3] ? parseInt(monthMatch[3], 10) : now.getFullYear();
+      let yr = monthMatch[3] ? parseInt(monthMatch[3], 10) : now.getFullYear();
+      // No year given (e.g. "Jan 20 6 PM"): pick the year that puts the date
+      // closest to today, so in December a January event lands next year
+      // instead of being treated as ~11 months in the past and hidden.
+      if (!monthMatch[3]) {
+        const diff = new Date(yr, mo, day) - startOfDay(now);
+        if (diff < -183 * DAY) yr += 1;
+        else if (diff > 183 * DAY) yr -= 1;
+      }
       start = new Date(yr, mo, day);
 
       const timeMatches = [...s.matchAll(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)/gi)];

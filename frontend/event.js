@@ -202,11 +202,25 @@
         const s = String(str).toLowerCase();
         const months = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
         const m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
-        if (m) return new Date(parseInt(m[3]) > 50 ? 1900 + parseInt(m[3]) : 2000 + parseInt(m[3]), parseInt(m[1]) - 1, parseInt(m[2])).getTime();
+        if (m) {
+            const yrRaw = parseInt(m[3], 10);
+            const yr = yrRaw < 100 ? (yrRaw > 50 ? 1900 + yrRaw : 2000 + yrRaw) : yrRaw;
+            return new Date(yr, parseInt(m[1], 10) - 1, parseInt(m[2], 10)).getTime();
+        }
         const m2 = s.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})/i);
         if (m2) {
-            const yr = (s.match(/\d{4}/) || [String(new Date().getFullYear())])[0];
-            return new Date(parseInt(yr), months[m2[1].toLowerCase().slice(0, 3)] || 0, parseInt(m2[2]) || 1).getTime();
+            const mo = months[m2[1].toLowerCase().slice(0, 3)] || 0;
+            const day = parseInt(m2[2], 10) || 1;
+            const yrMatch = s.match(/\d{4}/);
+            let yr = yrMatch ? parseInt(yrMatch[0], 10) : new Date().getFullYear();
+            if (!yrMatch) {
+                // No year given: pick the year that puts the date closest to today,
+                // so in December "Jan 20" means next January, not last January.
+                const diff = new Date(yr, mo, day).getTime() - Date.now();
+                if (diff < -183 * 86400000) yr += 1;
+                else if (diff > 183 * 86400000) yr -= 1;
+            }
+            return new Date(yr, mo, day).getTime();
         }
         if (/ongoing|tba|check|every/i.test(s)) return 0;
         return Date.now();
