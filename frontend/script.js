@@ -488,7 +488,8 @@
     const now = new Date();
     const start = ev.start || now;
     const end = ev.end || new Date(start.getTime() + HOUR);
-    const fmt = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '').slice(0, 15);
+    // Trailing Z marks the time as UTC; without it calendar apps read it as local time.
+    const fmt = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '').slice(0, 15) + 'Z';
     const icsContent = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
@@ -1398,7 +1399,8 @@
     exportAllDeadlinesIcs() {
       const deadlines = allEvents.filter((e) => e.category === 'important_date');
       if (!deadlines.length) return;
-      const fmt = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '').slice(0, 15);
+      // Trailing Z marks the time as UTC; without it calendar apps read it as local time.
+      const fmt = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '').slice(0, 15) + 'Z';
       const eventsBlock = deadlines.map((d) => {
         const start = d.start || new Date();
         const end = d.end || new Date(start.getTime() + HOUR);
