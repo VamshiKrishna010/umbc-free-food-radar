@@ -82,6 +82,8 @@
   const icon = (id, cls = '') => `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
   const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
   const dayDiff = (d, base = new Date()) => Math.round((startOfDay(d) - startOfDay(base)) / DAY);
+  // YYYY-MM-DD of the local calendar day (toISOString would give the UTC day).
+  const localIsoDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
   const hm = (d) => {
     let h = d.getHours();
@@ -471,7 +473,7 @@
         if (activeDateFilter === 'today' && nDays !== 0) return false;
         if (activeDateFilter === 'tomorrow' && nDays !== 1) return false;
         if (activeDateFilter === 'week' && (nDays < 0 || nDays > 7)) return false;
-        if (activeDateFilter.startsWith('20') && e.start.toISOString().slice(0, 10) !== activeDateFilter) {
+        if (DATE_REGEX.test(activeDateFilter) && localIsoDate(e.start) !== activeDateFilter) {
           return false;
         }
       }
@@ -945,7 +947,7 @@
     for (let d = 1; d <= totalDays; d++) {
       const dt = new Date(yr, mo, d);
       const dtStr = dt.toDateString();
-      const isoStr = dt.toISOString().slice(0, 10);
+      const isoStr = localIsoDate(dt);
       const isToday = dtStr === base.toDateString();
       const isFilterActive = activeDateFilter === isoStr;
       const hasFood = foodDays.has(dtStr);
