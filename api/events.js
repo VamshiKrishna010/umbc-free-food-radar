@@ -14,6 +14,9 @@ const NO_STORE_HEADERS = {
   "Surrogate-Control": "no-store",
 };
 
+const PAGE_SIZE = 1000;
+const MAX_PAGES = 20;
+
 function applyHeaders(res, headers) {
   for (const [key, value] of Object.entries(headers)) {
     res.setHeader(key, value);
@@ -39,30 +42,57 @@ export default async function handler(req, res) {
 
   try {
     const { id } = req.query;
+    const headers = {
+      apikey: SUPABASE_KEY,
+      Authorization: `Bearer ${SUPABASE_KEY}`,
+    };
 
-    let url;
+    let data;
     if (id) {
-      const encoded = encodeURIComponent(id);
-      url = `${SUPABASE_URL}/rest/v1/events?or=(link.eq.${encoded},id.eq.${encoded})&limit=1`;
+      // Double-quote the value so links holding "(", ")" or "," don't break
+      // the or=(...) filter; inside quotes, " and \ are escaped with \.
+      const quoted = `"${String(id).replace(/["\\]/g, "\\$&")}"`;
+      const filter = `(link.eq.${quoted},id.eq.${quoted})`;
+      const url = `${SUPABASE_URL}/rest/v1/events?or=${encodeURIComponent(filter)}&limit=1`;
+      const response = await fetch(url, { headers });
+      if (!response.ok) {
+        applyHeaders(res, NO_STORE_HEADERS);
+        return res
+          .status(response.status)
+          .json({ error: "Upstream error", status: response.status });
+      }
+      data = await response.json();
     } else {
-      url = `${SUPABASE_URL}/rest/v1/events?select=*`;
+      // Supabase returns at most 1000 rows per request by default, so page
+      // through the table instead of silently dropping everything past that.
+      data = [];
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const offset = data.length;
+        const url = `${SUPABASE_URL}/rest/v1/events?select=*&order=id.asc&limit=${PAGE_SIZE}&offset=${offset}`;
+        const response = await fetch(url, {
+          headers: { ...headers, Prefer: "count=exact" },
+        });
+        if (!response.ok) {
+          applyHeaders(res, NO_STORE_HEADERS);
+          return res
+            .status(response.status)
+            .json({ error: "Upstream error", status: response.status });
+        }
+        const rows = await response.json();
+        // Content-Range looks like "0-999/2345"; the part after "/" is the row count.
+        const total = parseInt(
+          (response.headers.get("content-range") || "").split("/")[1],
+          10
+        );
+        if (!Array.isArray(rows) || rows.length === 0) break;
+        data.push(...rows);
+        if (Number.isFinite(total)) {
+          if (data.length >= total) break;
+        } else if (rows.length < PAGE_SIZE) {
+          break; // no count from the server: a short page means the end
+        }
+      }
     }
-
-    const response = await fetch(url, {
-      headers: {
-        apikey: SUPABASE_KEY,
-        Authorization: `Bearer ${SUPABASE_KEY}`,
-      },
-    });
-
-    if (!response.ok) {
-      applyHeaders(res, NO_STORE_HEADERS);
-      return res
-        .status(response.status)
-        .json({ error: "Upstream error", status: response.status });
-    }
-
-    const data = await response.json();
 
     applyHeaders(res, CORS_HEADERS);
     applyHeaders(res, NO_STORE_HEADERS);
