@@ -24,10 +24,29 @@ Running notes of bugs found and features added by the daily dev runs.
 - **Change:** both the calendar cells and the event check now use the local calendar day (YYYY-MM-DD from `getFullYear/getMonth/getDate`). The filter also checks the value with `DATE_REGEX` instead of `startsWith('20')`.
 - **How I checked:** `node --check` on the file. Loaded `localIsoDate` from the source into a Node harness and ran the old and new logic for Dec 10 events at 8 AM, 6 PM and 11 PM under New York, Los Angeles, UTC and India time zones. Old: New York missed the 11 PM event, Los Angeles missed 6 PM and 11 PM, India missed all three (cell read Dec 9). New: all three show under Dec 10 in every zone. Padding checked on Jan 5 and Dec 31.
 
+## 2026-12-10
+
+### Fixed: the event list stopped at 1000 events
+- **Bug:** `api/events.js` asked Supabase for `select=*` in one request. Supabase returns at most 1000 rows per request by default, so once the table grows past that, every event after row 1000 silently disappeared from the site (the scraper in `backend/main.py` already pages through the table for this reason).
+- **File:** `api/events.js`.
+- **Change:** the list request now pages through the table 1000 rows at a time (`order=id.asc&limit=1000&offset=N`, with `Prefer: count=exact` so it knows when it has everything), up to 20 pages. A table under 1000 rows still takes one request.
+- **How I checked:** `node --check`. Ran the handler in Node against a fake Supabase server with 2,346 rows: it returned all 2,346 unique rows in 3 requests; also all rows when the server caps pages at 500 (5 requests), when it sends no row count, and with a 300-row table (1 request).
+
+### Fixed: event links with brackets or commas couldn't be opened directly
+- **Bug:** the event page lookup built `or=(link.eq.<value>,id.eq.<value>)` with `encodeURIComponent`, which leaves `(` and `)` as they are. A link containing `(`, `)` or `,` broke the filter, so opening that event's page from a shared link showed "not found".
+- **File:** `api/events.js`.
+- **Change:** the value is wrapped in double quotes (escaping `"` and `\` inside), which is how Supabase's filter syntax takes values with special characters, and the whole filter is URL-encoded.
+- **How I checked:** in the same harness, a link like `.../events/1 (rescheduled), "free" \pizza` now finds its event by link and by id; normal ids and links still match, and an unknown id returns an empty list. (The quoting rule comes from Supabase/PostgREST docs; I couldn't call the live database from here.)
+
+### Fixed: the event page's calendar file used the wrong day for most dates
+- **Bug:** the "Add to calendar" button on the event page only understood M/D/YYYY dates. For the common "Feb 24 6 PM" style it used the moment you clicked, so the calendar entry landed on today. M/D/YYYY dates also ignored the time and started at midnight.
+- **File:** `frontend/event.js` (new `parseEventTimes` and `to24h`, used by `generateIcsUrl`).
+- **Change:** the event page now reads dates the same way the main page does (`parseEventDate` in `script.js`): month-name dates with or without a year (nearest-year rule), start and end times, ISO dates, and M/D/YYYY with a time or 9 AM by default. Dates it can't read still fall back to the old behaviour.
+- **How I checked:** `node --check`. Loaded both parsers from the source files into a Node harness with the clock pinned to Dec 10 2026 and Jan 5 2026, in New York and India time zones: all 12 sample dates give the same start and end as the main page. "Feb 24 6 PM" now gives Feb 24 2027 6 to 7 PM (was the click time), and the `.ics` reads `DTSTART:20270224T230000Z` in New York.
+
 ### Candidates (seen, not fixed yet)
 - `backend/main.py` `extract_calendar_date` has the same no-year issue for dedupe keys, so the same January event could get a different id depending on when it was scraped.
-- `api/events.js` fetches `select=*` with no paging; Supabase caps a response at 1000 rows by default, so events past that would silently drop.
-- `api/events.js` builds the `or=(link.eq.…,id.eq.…)` filter with `encodeURIComponent`, which leaves `(` and `)` as is, so a link containing parentheses can break the detail lookup.
-- The event page's `.ics` link (`generateIcsUrl` in `frontend/event.js`) only understands M/D/YYYY dates; for "Feb 24 6 PM" style dates it falls back to the moment you click, so the calendar entry has the wrong day.
 - No lint or test setup in the repo. A tiny `node --test` file for the date parser would catch regressions like the two above.
 - The "Pick a date" chip in the toolbar flips `showDatePopover`, but nothing renders a popover, so the button does nothing. Picking a day only works from the mini calendar.
+- The event page downloads the whole event list just to show 5 related events. Now that the list is paged it can take a few requests; a small `?related=` API option (same category, upcoming, limit 5) would be lighter.
+- `middleware.js` keeps its rate-limit counts in memory, so each server instance counts separately and the 60-per-minute limit is loose in practice.
