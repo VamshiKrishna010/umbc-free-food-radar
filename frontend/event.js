@@ -15,21 +15,71 @@
     }
     function isFavorite(id) { return getFavorites().has(id); }
 
+    // Turn "2:15 PM" style matches into 24-hour hours and minutes.
+    function to24h(hStr, mStr, ap) {
+        let h = parseInt(hStr, 10);
+        const m = parseInt(mStr || '0', 10);
+        ap = ap.toLowerCase();
+        if (ap === 'pm' && h < 12) h += 12;
+        if (ap === 'am' && h === 12) h = 0;
+        return [h, m];
+    }
+
+    // Start and end times for the calendar file, matching how the main page
+    // reads dates (script.js parseEventDate). Returns null if the date can't be read.
+    function parseEventTimes(d) {
+        const s = String(d || '').trim();
+        if (!s) return null;
+        const HOUR = 3600000;
+        if (s.length > 9 && s.includes('-')) {
+            const iso = new Date(s);
+            if (!isNaN(iso.getTime())) return { start: iso, end: new Date(iso.getTime() + HOUR) };
+        }
+        const times = [...s.matchAll(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)/gi)];
+        const slash = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+        let y, mo, day;
+        if (slash) {
+            const yrRaw = parseInt(slash[3], 10);
+            y = yrRaw < 100 ? (yrRaw > 50 ? 1900 + yrRaw : 2000 + yrRaw) : yrRaw;
+            mo = parseInt(slash[1], 10) - 1;
+            day = parseInt(slash[2], 10) || 1;
+        } else {
+            const months = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+            const mm = s.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:,?\s*(\d{4}))?/i);
+            if (!mm) return null;
+            mo = months[mm[1].toLowerCase().slice(0, 3)];
+            day = parseInt(mm[2], 10);
+            const now = new Date();
+            y = mm[3] ? parseInt(mm[3], 10) : now.getFullYear();
+            if (!mm[3]) {
+                // No year given: pick the year that puts the date closest to today.
+                const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+                const diff = new Date(y, mo, day) - today;
+                if (diff < -183 * 86400000) y += 1;
+                else if (diff > 183 * 86400000) y -= 1;
+            }
+        }
+        // The slash format alone uses only a time with minutes ("2:15 PM"), like the main page.
+        const startTime = slash ? s.match(/(\d{1,2}):(\d{2})\s*(am|pm)/i) : times[0];
+        const [h, m] = startTime ? to24h(startTime[1], startTime[2], startTime[3]) : (slash ? [9, 0] : [0, 0]);
+        const start = new Date(y, mo, day, h, m, 0, 0);
+        let end = new Date(start.getTime() + HOUR);
+        if (!slash && times.length > 1) {
+            const [eh, em] = to24h(times[1][1], times[1][2], times[1][3]);
+            const e = new Date(y, mo, day, eh, em, 0, 0);
+            if (e > start) end = e;
+        }
+        return { start, end };
+    }
+
     function generateIcsUrl(event) {
         const title = (event.title || 'Event').replace(/[^\w\s\-.,]/g, '');
         const desc = (event.description || '').replace(/\n/g, '\\n').slice(0, 500);
         const link = event.link || '';
-        let start = new Date();
-        let end = new Date(start.getTime() + 3600000);
-        const d = event.date || '';
-        const dm = d.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
-        if (dm) {
-            const yrRaw = parseInt(dm[3], 10);
-            const y = yrRaw < 100 ? (yrRaw > 50 ? 1900 + yrRaw : 2000 + yrRaw) : yrRaw;
-            start = new Date(y, parseInt(dm[1]) - 1, parseInt(dm[2]) || 1);
-            end = new Date(start);
-            end.setHours(end.getHours() + 1);
-        }
+        const parsed = parseEventTimes(event.date);
+        // If the date can't be read, fall back to an hour starting now (old behaviour).
+        const start = parsed ? parsed.start : new Date();
+        const end = parsed ? parsed.end : new Date(start.getTime() + 3600000);
         // Trailing Z marks the time as UTC; without it calendar apps read it as local time.
         const fmt = d => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '').slice(0, 15) + 'Z';
         const ics = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//UMBC Food Radar//EN\r\nBEGIN:VEVENT\r\nDTSTART:${fmt(start)}\r\nDTEND:${fmt(end)}\r\nSUMMARY:${title}\r\nDESCRIPTION:${desc}\r\nURL:${link}\r\nEND:VEVENT\r\nEND:VCALENDAR`;
