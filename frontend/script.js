@@ -9,6 +9,7 @@
   // --- Constants & Config ---
   const API_URL = '/api/events';
   const STORAGE_KEY_SAVED = 'umbc_food_radar_favorites';
+  const DEFAULT_EVENT_LINK = 'https://my.umbc.edu';
   const STORAGE_KEY_THEME = 'umbc_food_radar_theme';
   const STORAGE_KEY_CACHE = 'umbc_food_radar_cache_v2';
   const MIN = 60000;
@@ -35,6 +36,10 @@
     return Boolean(id && typeof id === 'string' && /^[a-zA-Z0-9_\-:]{1,64}$/.test(id));
   }
 
+  function isLegacyLinkId(id) {
+    return Boolean(id && typeof id === 'string' && id.length <= 2048 && /^https?:\/\/[^\s"'<>]+$/i.test(id));
+  }
+
   // --- URL & Session State ---
   const urlParams = new URLSearchParams(window.location.search);
   const rawView = urlParams.get('view');
@@ -46,8 +51,11 @@
     ? storedTheme
     : (rawTheme === 'dark' ? 'dark' : 'light');
 
+  // Links from the old event page (event.html?id=...) pass the event's link
+  // rather than its id. Keep those for now; resolveOpenEventId swaps them for
+  // the real id once events load, or drops them if nothing matches.
   const rawOpen = urlParams.get('open');
-  let openEventId = isSafeId(rawOpen) ? rawOpen : null;
+  let openEventId = (isSafeId(rawOpen) || isLegacyLinkId(rawOpen)) ? rawOpen : null;
 
   const rawWhen = urlParams.get('when');
   let activeDateFilter = (rawWhen && (VALID_WHEN_TOKENS.has(rawWhen) || DATE_REGEX.test(rawWhen)))
@@ -292,7 +300,7 @@
       source: item.source || 'UMBC Campus',
       title: item.title || 'Untitled Event',
       description: item.description || '',
-      link: item.link || 'https://my.umbc.edu',
+      link: item.link || DEFAULT_EVENT_LINK,
       location: location,
       food_keyword: item.food_keyword || (foodItems.length ? foodItems[0] : ''),
       food_items: foodItems,
@@ -348,6 +356,11 @@
         groups.set(groupKey, ev);
       } else {
         const existing = groups.get(groupKey);
+        // Remember the merged copy's id and link, so a bookmark made on the
+        // old event page, or a shared link, under either one still finds this event.
+        const alt = new Set(existing.alt_keys || []);
+        [ev.id, ev.link, ...(ev.alt_keys || [])].forEach((k) => { if (k && k !== existing.id) alt.add(k); });
+        existing.alt_keys = [...alt];
         // Merge food items
         const foodSet = new Set(existing.food_items || []);
         (ev.food_items || []).forEach((f) => foodSet.add(f));
@@ -374,6 +387,29 @@
     }
 
     return [...groups.values()];
+  }
+
+  // Bookmarks are keyed by event id. Older versions of the event page saved the
+  // event's link instead (and a merged duplicate has its own id), so move those
+  // over to the id the app uses. Runs after each load; does nothing once clean.
+  function migrateSavedKeys(events) {
+    let changed = false;
+    for (const e of events) {
+      if (!e || !e.id) continue;
+      const keys = [...(e.alt_keys || [])];
+      if (e.link && e.link !== DEFAULT_EVENT_LINK) keys.push(e.link);
+      for (const k of keys) {
+        if (k !== e.id && savedEventIds.has(k)) {
+          savedEventIds.delete(k);
+          savedEventIds.add(e.id);
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      try { localStorage.setItem(STORAGE_KEY_SAVED, JSON.stringify([...savedEventIds])); } catch (_) {}
+    }
+    return changed;
   }
 
   // --- Data Fetching ---
@@ -414,7 +450,24 @@
       }
     }
 
+    migrateSavedKeys(allEvents);
+    resolveOpenEventId(allEvents);
     renderApp();
+  }
+
+  // The ?open= value can be an old-style link or the id of a duplicate that was
+  // merged into another event. Point it at the event the app shows.
+  function resolveOpenEventId(events) {
+    if (!openEventId || events.some((e) => e.id === openEventId)) return;
+    const norm = (u) => String(u || '').trim()
+      .replace(/^https?:\/\//i, 'https://')
+      .replace(/my3\.my\.umbc\.edu/i, 'my.umbc.edu')
+      .replace(/\/+$/, '')
+      .toLowerCase();
+    const want = norm(openEventId);
+    const match = events.find((e) => (e.link && e.link !== DEFAULT_EVENT_LINK && norm(e.link) === want)
+      || (e.alt_keys || []).some((k) => k === openEventId || norm(k) === want));
+    openEventId = match && isSafeId(match.id) ? match.id : null;
   }
 
   function updateFreshnessLabel() {
