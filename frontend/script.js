@@ -898,10 +898,6 @@
   }
 
   function renderDeadlinesView(deadlinesList) {
-    if (deadlinesList.length === 0) {
-      return `<div class="empty"><h3>No deadlines found</h3><p>No academic deadlines matched your filters.</p></div>`;
-    }
-
     const now = new Date();
     const urgent = deadlinesList.filter((d) => d.start && dayDiff(d.start, now) <= 7);
     const later = deadlinesList.filter((d) => !d.start || dayDiff(d.start, now) > 7);
@@ -938,6 +934,13 @@
       ${renderToolbar(deadlinesList.length)}
       <div class="wrap page">
         <main>
+          ${deadlinesList.length === 0 ? `
+            <div class="empty">
+              <span class="ico">${icon('calendar')}</span>
+              <h3>No deadlines found</h3>
+              <p>No academic deadlines matched your filters. Try All or another date.</p>
+              <button class="btn primary" onclick="window.app.resetFilters()">Reset filters</button>
+            </div>` : ''}
           ${urgent.length ? `<section class="dl-group"><h2>Next 7 days</h2>${urgent.map(renderRowDl).join('')}</section>` : ''}
           ${later.length ? `<section class="dl-group"><h2>Upcoming this semester</h2>${later.map(renderRowDl).join('')}</section>` : ''}
         </main>
