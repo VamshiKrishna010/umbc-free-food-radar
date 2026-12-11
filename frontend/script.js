@@ -639,13 +639,16 @@
           ${chip('today', 'Today', activeDateFilter === 'today')}
           ${chip('tomorrow', 'Tomorrow', activeDateFilter === 'tomorrow')}
           ${chip('week', 'This week', activeDateFilter === 'week')}
-          <button class="chip menu ${DATE_REGEX.test(activeDateFilter) ? 'has-value' : ''}" onclick="window.app.toggleDatePopover(event)">
-            ${icon('calendar', 'icon-sm')}${DATE_REGEX.test(activeDateFilter) ? esc(activeDateFilter) : 'Pick a date'}
-          </button>
+          <div class="dropdown" data-popover="date">
+            <button class="chip menu ${DATE_REGEX.test(activeDateFilter) ? 'has-value' : ''}" aria-haspopup="dialog" aria-expanded="${showDatePopover ? 'true' : 'false'}" onclick="window.app.toggleDatePopover(event)">
+              ${icon('calendar', 'icon-sm')}${DATE_REGEX.test(activeDateFilter) ? esc(activeDateFilter) : 'Pick a date'}
+            </button>
+            ${showDatePopover ? renderDatePopover() : ''}
+          </div>
         </div>
         <span class="divider-v"></span>
-        <div class="dropdown">
-          <button class="chip menu ${selectedSources.size ? 'has-value' : ''}" onclick="window.app.toggleSourcesPopover(event)">
+        <div class="dropdown" data-popover="sources">
+          <button class="chip menu ${selectedSources.size ? 'has-value' : ''}" aria-haspopup="dialog" aria-expanded="${showSourcesPopover ? 'true' : 'false'}" onclick="window.app.toggleSourcesPopover(event)">
             ${icon('sliders', 'icon-sm')}Sources${selectedSources.size ? `<span class="n">${selectedSources.size}</span>` : ''}${icon('chev-down', 'icon-sm')}
           </button>
           ${showSourcesPopover ? renderSourcesPopover(sourceCounts) : ''}
@@ -676,11 +679,30 @@
 
     const countLabel = activeView === 'food' ? `${count} free food listings` : activeView === 'events' ? `${count} campus events` : activeView === 'deadlines' ? `${count} deadlines` : `${count} saved`;
 
+    // While a popover is open the toolbar is lifted above the bottom nav, so the
+    // phone-size sheet (fixed to the bottom of the screen) is not covered by it.
+    const popOpen = showSourcesPopover || showDatePopover;
     return `
-      <div class="toolbar">
+      <div class="toolbar ${popOpen ? 'pop-open' : ''}">
         <div class="wrap">
           ${left}
           <span class="result-count">${countLabel}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  // "Pick a date": the same month grid as the side rail, in a popover. The rail is
+  // hidden below 960px, so on phones this is the only way to pick a day.
+  function renderDatePopover() {
+    const hasDate = DATE_REGEX.test(activeDateFilter);
+    return `
+      <div class="popover-scrim mobile-only" onclick="window.app.toggleDatePopover(event)"></div>
+      <div class="popover date-popover" role="dialog" aria-label="Pick a date" onclick="event.stopPropagation()">
+        ${renderMiniCalendar()}
+        <div class="popover-foot">
+          <button class="text-btn" ${hasDate ? '' : 'disabled'} onclick="window.app.setDateFilter('upcoming')">Clear date</button>
+          <button class="text-btn strong" onclick="window.app.toggleDatePopover()">Close</button>
         </div>
       </div>
     `;
@@ -1333,12 +1355,24 @@
     toggleSourcesPopover(ev) {
       if (ev) ev.stopPropagation();
       showSourcesPopover = !showSourcesPopover;
+      if (showSourcesPopover) showDatePopover = false;
       renderApp();
     },
 
     toggleDatePopover(ev) {
       if (ev) ev.stopPropagation();
       showDatePopover = !showDatePopover;
+      if (showDatePopover) {
+        showSourcesPopover = false;
+        // Open on the picked day's month, or this month.
+        if (DATE_REGEX.test(activeDateFilter)) {
+          const [y, m] = activeDateFilter.split('-').map(Number);
+          const base = new Date();
+          calendarMonthOffset = (y - base.getFullYear()) * 12 + (m - 1 - base.getMonth());
+        } else {
+          calendarMonthOffset = 0;
+        }
+      }
       renderApp();
     },
 
@@ -1544,8 +1578,9 @@
         if (openEventId) {
           window.app.closeDrawer();
         }
-        if (showSourcesPopover) {
+        if (showSourcesPopover || showDatePopover) {
           showSourcesPopover = false;
+          showDatePopover = false;
           renderApp();
         }
       }
@@ -1553,10 +1588,11 @@
 
     // Close popovers when clicking outside
     document.addEventListener('click', (e) => {
-      if (showSourcesPopover && !e.target.closest('.dropdown')) {
-        showSourcesPopover = false;
-        renderApp();
-      }
+      const inside = (name) => e.target.closest && e.target.closest(`.dropdown[data-popover="${name}"]`);
+      let changed = false;
+      if (showSourcesPopover && !inside('sources')) { showSourcesPopover = false; changed = true; }
+      if (showDatePopover && !inside('date')) { showDatePopover = false; changed = true; }
+      if (changed) renderApp();
     });
 
     // Initial data fetch
