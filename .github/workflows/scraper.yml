@@ -2,16 +2,23 @@ name: Daily Campus Food Scraper
 
 on:
   schedule:
-    # Run every 39 minutes
+    # Runs at :00 and :39 past every hour (cron restarts the count each hour)
     - cron: '*/39 * * * *'
   workflow_dispatch: # Allow manual trigger
 
 permissions:
   contents: read
 
+# Never run two scrapes at once: a slow run would otherwise overlap the next
+# scheduled one and both could post the same Discord alert.
+concurrency:
+  group: scraper
+  cancel-in-progress: false
+
 jobs:
   scrape-and-update:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
