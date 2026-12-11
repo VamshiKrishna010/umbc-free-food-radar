@@ -667,7 +667,6 @@ button { font: inherit; color: inherit; }
   .bottom-nav [aria-current="page"] .badge {
     border-color: var(--surface);
   }
-  }
 
   /* Bottom Sheet Drawer on Mobile */
   .drawer {
