@@ -16,9 +16,13 @@ class BaseScraper(ABC):
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
         }
 
+    # (connect, read) seconds. Without a timeout one stuck site can hang the
+    # whole scraper run until GitHub Actions kills it hours later.
+    REQUEST_TIMEOUT = (10, 30)
+
     def get_soup(self, url: str) -> BeautifulSoup:
         """Fetches a page and returns a BeautifulSoup object."""
-        response = requests.get(url, headers=self.headers)
+        response = requests.get(url, headers=self.headers, timeout=self.REQUEST_TIMEOUT)
         response.raise_for_status()
         return BeautifulSoup(response.text, 'html.parser')
 

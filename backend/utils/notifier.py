@@ -17,26 +17,37 @@ class DiscordNotifier:
         desc = (event.get('description') or '')[:200]
         if len(desc) >= 200:
             desc += "..."
+
+        # Discord rejects the whole message if a field value is empty, longer
+        # than 1024 characters, or the embed url isn't a real http(s) link.
+        def field(value, fallback):
+            text = str(value or '').strip() or fallback
+            return text[:1024]
+
+        title = f"🍕 Free Food Alert: {str(event.get('title') or 'Event').strip()}"[:256]
+        link = str(event.get('link') or '').strip()
         payload = {
             "embeds": [{
-                "title": f"🍕 Free Food Alert: {event.get('title', 'Event')}",
+                "title": title,
                 "description": desc,
-                "url": event.get('link', ''),
                 "color": 15158332, # Red
                 "fields": [
-                    {"name": "Date", "value": event.get('date', 'N/A'), "inline": True},
-                    {"name": "Keyword Found", "value": event.get('food_keyword', 'food'), "inline": True},
-                    {"name": "Source", "value": event.get('source', 'Unknown'), "inline": True}
+                    {"name": "Date", "value": field(event.get('date'), 'N/A'), "inline": True},
+                    {"name": "Keyword Found", "value": field(event.get('food_keyword'), 'food'), "inline": True},
+                    {"name": "Source", "value": field(event.get('source'), 'Unknown'), "inline": True}
                 ],
                 "footer": {"text": "Campus Food Scraper Bot"}
             }]
         }
+        if link.lower().startswith(('http://', 'https://')):
+            payload["embeds"][0]["url"] = link
 
         try:
             response = requests.post(
                 self.webhook_url, 
                 data=json.dumps(payload),
-                headers={'Content-Type': 'application/json'}
+                headers={'Content-Type': 'application/json'},
+                timeout=(10, 20),
             )
             response.raise_for_status()
         except Exception as e:
