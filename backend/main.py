@@ -80,12 +80,37 @@ MONTHS_MAP = {
 }
 
 
-def extract_calendar_date(s: str) -> str:
+def _nearest_year(month: int, day: int, today: Optional[datetime] = None) -> int:
+    """Year that puts a year-less month/day closest to today.
+
+    Same rule as the frontend's parseEventDate: in December, "Jan 20" means next
+    January, and in January, "Dec 18" means last December. Without this, a January
+    event scraped in December got a different date key (and so a different ID) than
+    the same event scraped in January.
+    """
+    today = today or datetime.now()
+    base = datetime(today.year, today.month, today.day)
+    best = None
+    for yr in (today.year - 1, today.year, today.year + 1):
+        try:
+            gap = abs((datetime(yr, month, day) - base).days)
+        except ValueError:  # Feb 29 outside a leap year
+            continue
+        if best is None or gap < best[0]:
+            best = (gap, yr)
+    return best[1] if best else today.year
+
+
+def extract_calendar_date(s: str, today: Optional[datetime] = None, legacy_year: bool = False) -> str:
     """Normalize date strings into a canonical YYYY-MM-DD day key.
     Ensures 'October 15, 2026, 11:30 am' and 'Oct 15 11:30 AM' produce identical date keys.
+
+    legacy_year=True reproduces the old rule (current year for year-less dates,
+    current year for M/D/Y dates too) so already-seen events can be recognized.
     """
     if not s:
         return "no-date"
+    today = today or datetime.now()
     s_low = s.lower().strip()
     # 1. ISO format: 2026-10-15
     m_iso = re.search(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
@@ -96,12 +121,22 @@ def extract_calendar_date(s: str) -> str:
     if m_name:
         mo = MONTHS_MAP[m_name.group(1)[:3]]
         day = int(m_name.group(2))
-        yr = int(m_name.group(3)) if m_name.group(3) else datetime.now().year
+        if m_name.group(3):
+            yr = int(m_name.group(3))
+        elif legacy_year:
+            yr = today.year
+        else:
+            yr = _nearest_year(mo, day, today)
         return f"{yr:04d}-{mo:02d}-{day:02d}"
-    # 3. Slash format: 10/15/2026
-    m_slash = re.search(r"(\d{1,2})/(\d{1,2})/(?:\d{2,4})", s)
+    # 3. Slash format: 10/15/2026 or 10/15/26
+    m_slash = re.search(r"(\d{1,2})/(\d{1,2})/(\d{2,4})", s)
     if m_slash:
-        return f"{datetime.now().year:04d}-{int(m_slash.group(1)):02d}-{int(m_slash.group(2)):02d}"
+        yr = int(m_slash.group(3))
+        if len(m_slash.group(3)) == 2:
+            yr += 2000
+        if legacy_year:
+            yr = today.year
+        return f"{yr:04d}-{int(m_slash.group(1)):02d}-{int(m_slash.group(2)):02d}"
     if "ongoing" in s_low or "check" in s_low:
         return "ongoing"
     return re.sub(r"[^a-z0-9]+", "", s_low)[:15]
@@ -113,13 +148,13 @@ def extract_numeric_event_id(link: str) -> str:
     return m.group(1) if m else ""
 
 
-def compute_event_fingerprint_hash(title: str, date: str) -> str:
+def compute_event_fingerprint_hash(title: str, date: str, legacy_year: bool = False) -> str:
     """Assign a deterministic 16-hex SHA-256 hash to an event title + calendar date.
     Eliminates cross-website deduplication hassle by giving identical events from different
     websites the exact same hash fingerprint.
     """
     clean_title = re.sub(r"[^a-z0-9]+", " ", (title or "").lower()).strip()
-    clean_date = extract_calendar_date(date)
+    clean_date = extract_calendar_date(date, legacy_year=legacy_year)
     fingerprint = f"{clean_title}||{clean_date}"
     return hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:16]
 
@@ -404,6 +439,12 @@ def main():
 
     def notify_food_event(ev: dict):
         eid = ev.get("id")
+        # Rows saved before the nearest-year date fix carry an ID built with the old
+        # year rule; treat those as seen so the fix doesn't re-announce them on Discord.
+        title = (ev.get("title") or "").strip()
+        legacy_id = f"ev_{compute_event_fingerprint_hash(title, ev.get('date') or '', legacy_year=True)}" if title else ""
+        if legacy_id and legacy_id in seen_ids:
+            return
         if eid and eid not in seen_ids and _is_valid_event(ev):
             seen_ids.add(eid)
             discord_notifier.notify(ev)
