@@ -224,12 +224,19 @@
     let end = null;
     let kind = 'one_time';
 
-    // 1. Try ISO or native parse
+    // 1. Try ISO or native parse. A bare "2026-12-10" is read by Date as UTC
+    // midnight (the evening before in the US), so build it as a local day.
+    const isoDay = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (isoDay) {
+      start = new Date(+isoDay[1], +isoDay[2] - 1, +isoDay[3], 9, 0, 0, 0);
+      end = new Date(start.getTime() + HOUR);
+      return { start, end, kind, recurrence_text: null, timed: false };
+    }
     const isoTry = new Date(s);
     if (!isNaN(isoTry.getTime()) && s.length > 9 && s.includes('-')) {
       start = isoTry;
       end = new Date(start.getTime() + HOUR);
-      return { start, end, kind, recurrence_text: null };
+      return { start, end, kind, recurrence_text: null, timed: /\d:\d/.test(s) };
     }
 
     // 2. Format: MM/DD/YYYY or MM/DD/YY
@@ -254,7 +261,7 @@
         start.setHours(9, 0, 0, 0);
       }
       end = new Date(start.getTime() + HOUR);
-      return { start, end, kind, recurrence_text: null };
+      return { start, end, kind, recurrence_text: null, timed: Boolean(timeMatch) };
     }
 
     // 3. Format: Month Name Day, e.g. "Oct 12, 2026 12:00 PM - 1:30 PM"
@@ -293,7 +300,7 @@
         }
       }
       if (!end) end = new Date(start.getTime() + HOUR);
-      return { start, end, kind, recurrence_text: null };
+      return { start, end, kind, recurrence_text: null, timed: timeMatches.length > 0 };
     }
 
     return { start: null, end: null, kind: 'ongoing', recurrence_text: s };
@@ -320,6 +327,8 @@
       end: dateParsed.end,
       kind: dateParsed.kind,
       recurrence_text: dateParsed.recurrence_text,
+      // false when the source gave a day but no time (the 9 AM / midnight start is a guess)
+      timed: Boolean(dateParsed.timed),
       event_type: item.event_type || (item.category === 'important_date' ? 'Deadline' : 'Campus Event'),
       updated_at: item.updated_at || null,
     };
@@ -548,36 +557,80 @@
   }
 
   // --- Calendar Export (.ics & Google) ---
-  function exportIcsFile(ev) {
-    const title = (ev.title || 'Event').replace(/[^\w\s\-.,]/g, '');
-    const desc = (ev.description || '').replace(/\n/g, '\\n').slice(0, 600);
-    const loc = (ev.location || 'UMBC').replace(/[^\w\s\-.,]/g, '');
-    const now = new Date();
-    const start = ev.start || now;
-    const end = ev.end || new Date(start.getTime() + HOUR);
-    // Trailing Z marks the time as UTC; without it calendar apps read it as local time.
-    const fmt = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '').slice(0, 15) + 'Z';
-    const icsContent = [
-      'BEGIN:VCALENDAR',
-      'VERSION:2.0',
-      'PRODID:-//UMBC Food Radar//EN',
-      'BEGIN:VEVENT',
-      `UID:${ev.id}@foodradar.umbc`,
-      `DTSTAMP:${fmt(now)}`,
-      `DTSTART:${fmt(start)}`,
-      `DTEND:${fmt(end)}`,
-      `SUMMARY:${title}`,
-      `LOCATION:${loc}`,
-      `DESCRIPTION:${desc}${safeHttpUrl(ev.link) ? `\\n\\nOriginal link: ${safeHttpUrl(ev.link)}` : ''}`,
-      'END:VEVENT',
-      'END:VCALENDAR',
-    ].join('\r\n');
+  // Trailing Z marks the time as UTC; without it calendar apps read it as local time.
+  const icsUtc = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '').slice(0, 15) + 'Z';
+  const icsDay = (d) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
 
-    const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
+  // Text values must escape \ ; , and line breaks, or calendar apps cut the field short or reject the file.
+  function icsText(str) {
+    return String(str ?? '')
+      .replace(/\\/g, '\\\\')
+      .replace(/;/g, '\\;')
+      .replace(/,/g, '\\,')
+      .replace(/\r\n|\r|\n/g, '\\n');
+  }
+
+  // Lines longer than 75 bytes must be folded: CRLF plus a space, never inside a character.
+  function icsFold(line) {
+    const out = [];
+    let cur = '';
+    let bytes = 0;
+    for (const ch of line) {
+      const cp = ch.codePointAt(0);
+      const b = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+      if (bytes + b > (out.length ? 74 : 75)) {
+        out.push(cur);
+        cur = '';
+        bytes = 0;
+      }
+      cur += ch;
+      bytes += b;
+    }
+    out.push(cur);
+    return out.join('\r\n ');
+  }
+
+  // A deadline the source gave without a time ("12/15/2026") is an all-day event,
+  // not a made-up 9 to 10 AM slot.
+  const isAllDay = (ev) => Boolean(ev.start) && !ev.timed && ev.category === 'important_date';
+
+  function icsEventLines(ev, stamp) {
+    const start = ev.start || stamp;
+    const end = ev.end || new Date(start.getTime() + HOUR);
+    const link = safeHttpUrl(ev.link);
+    const desc = (ev.description || '').slice(0, 600) + (link ? `\n\nOriginal link: ${link}` : '');
+    const lines = ['BEGIN:VEVENT', `UID:${ev.id}@foodradar.umbc`, `DTSTAMP:${icsUtc(stamp)}`];
+    if (isAllDay(ev)) {
+      const next = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
+      lines.push(`DTSTART;VALUE=DATE:${icsDay(start)}`, `DTEND;VALUE=DATE:${icsDay(next)}`);
+    } else {
+      lines.push(`DTSTART:${icsUtc(start)}`, `DTEND:${icsUtc(end > start ? end : new Date(start.getTime() + HOUR))}`);
+    }
+    lines.push(`SUMMARY:${icsText(ev.title || 'Event')}`);
+    if (ev.location) lines.push(`LOCATION:${icsText(ev.location)}`);
+    if (desc) lines.push(`DESCRIPTION:${icsText(desc)}`);
+    lines.push('END:VEVENT');
+    return lines;
+  }
+
+  function buildIcs(events, stamp = new Date()) {
+    const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//UMBC Food Radar//EN', 'CALSCALE:GREGORIAN'];
+    events.forEach((ev) => lines.push(...icsEventLines(ev, stamp)));
+    lines.push('END:VCALENDAR');
+    return lines.map(icsFold).join('\r\n') + '\r\n';
+  }
+
+  function downloadIcs(content, filename) {
+    const blob = new Blob([content], { type: 'text/calendar;charset=utf-8' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `${title.slice(0, 30).toLowerCase().replace(/\s+/g, '_')}.ics`;
+    link.download = filename;
     link.click();
+  }
+
+  function exportIcsFile(ev) {
+    const name = (ev.title || 'event').replace(/[^\w\s\-]/g, '').trim().slice(0, 30).toLowerCase().replace(/\s+/g, '_') || 'event';
+    downloadIcs(buildIcs([ev]), `${name}.ics`);
     showToast('Downloaded calendar file (.ics)');
   }
 
@@ -1283,7 +1336,8 @@
     const openedEvent = openEventId ? allEvents.find((e) => e.id === openEventId) : null;
 
     const now = new Date();
-    const isCurrent = (e) => !e.start || e.kind === 'ongoing' || e.kind === 'recurring' || (e.end ? e.end >= now : dayDiff(e.start, now) >= 0);
+    // An event with a day but no time (most deadlines) counts until the day is over, not until its 10 AM placeholder end.
+    const isCurrent = (e) => !e.start || e.kind === 'ongoing' || e.kind === 'recurring' || (!e.timed ? dayDiff(e.start, now) >= 0 : (e.end ? e.end >= now : dayDiff(e.start, now) >= 0));
 
     // Primary & bottom nav update
     const NAV = [
@@ -1503,31 +1557,15 @@
     },
 
     exportAllDeadlinesIcs() {
-      const deadlines = allEvents.filter((e) => e.category === 'important_date');
-      if (!deadlines.length) return;
-      // Trailing Z marks the time as UTC; without it calendar apps read it as local time.
-      const fmt = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '').slice(0, 15) + 'Z';
-      const eventsBlock = deadlines.map((d) => {
-        const start = d.start || new Date();
-        const end = d.end || new Date(start.getTime() + HOUR);
-        return [
-          'BEGIN:VEVENT',
-          `UID:${d.id}@foodradar.umbc`,
-          `SUMMARY:${(d.title || '').replace(/[^\w\s\-.,]/g, '')}`,
-          `DTSTART:${fmt(start)}`,
-          `DTEND:${fmt(end)}`,
-          `DESCRIPTION:${(d.description || '').slice(0, 300)}`,
-          'END:VEVENT',
-        ].join('\r\n');
-      }).join('\r\n');
-
-      const ics = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//UMBC Food Radar//EN\r\n${eventsBlock}\r\nEND:VCALENDAR`;
-      const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
-      link.download = 'umbc_academic_deadlines.ics';
-      link.click();
-      showToast('Downloaded all academic deadlines');
+      // Only deadlines with a date that haven't passed; undated ones would land on today.
+      const today = startOfDay(new Date());
+      const deadlines = allEvents.filter((e) => e.category === 'important_date' && e.start && startOfDay(e.start) >= today);
+      if (!deadlines.length) {
+        showToast('No upcoming deadlines to download');
+        return;
+      }
+      downloadIcs(buildIcs(deadlines), 'umbc_academic_deadlines.ics');
+      showToast(`Downloaded ${deadlines.length} upcoming deadline${deadlines.length === 1 ? '' : 's'}`);
     },
 
     async shareEvent(id) {
