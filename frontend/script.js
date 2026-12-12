@@ -448,7 +448,9 @@
     appEl.innerHTML = renderSkeleton();
 
     try {
-      const res = await fetch(API_URL, { cache: 'no-store' });
+      // Default cache mode: the API answer says max-age=0, so the browser always
+      // asks again, and Vercel's CDN can answer from its one-minute copy.
+      const res = await fetch(API_URL);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const rawEvents = (Array.isArray(data) ? data : []).map(normalizeEvent);
