@@ -32,6 +32,18 @@
     }
   }
 
+  // Scraped links end up in href attributes. Only http(s) is allowed, so a
+  // javascript: or data: link copied from a source page can't run code when clicked.
+  function safeHttpUrl(urlStr) {
+    if (!urlStr || typeof urlStr !== 'string') return '';
+    try {
+      const parsed = new URL(urlStr.trim());
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : '';
+    } catch {
+      return '';
+    }
+  }
+
   function isSafeId(id) {
     return Boolean(id && typeof id === 'string' && /^[a-zA-Z0-9_\-:]{1,64}$/.test(id));
   }
@@ -556,7 +568,7 @@
       `DTEND:${fmt(end)}`,
       `SUMMARY:${title}`,
       `LOCATION:${loc}`,
-      `DESCRIPTION:${desc}\\n\\nOriginal link: ${ev.link}`,
+      `DESCRIPTION:${desc}${safeHttpUrl(ev.link) ? `\\n\\nOriginal link: ${safeHttpUrl(ev.link)}` : ''}`,
       'END:VEVENT',
       'END:VCALENDAR',
     ].join('\r\n');
@@ -571,7 +583,8 @@
 
   function getGoogleCalendarUrl(ev) {
     const title = encodeURIComponent(ev.title || 'Event');
-    const desc = encodeURIComponent(`${ev.description || ''}\n\nLink: ${ev.link || ''}`);
+    const link = safeHttpUrl(ev.link);
+    const desc = encodeURIComponent(`${ev.description || ''}${link ? `\n\nLink: ${link}` : ''}`);
     const loc = encodeURIComponent(ev.location || 'UMBC');
     const start = ev.start || new Date();
     const end = ev.end || new Date(start.getTime() + HOUR);
@@ -1128,6 +1141,7 @@
     const isFood = ev.category === 'food_event';
     const isLive = ev.start && ev.end && ev.start <= now && now < ev.end;
     const isSaved = savedEventIds.has(ev.id);
+    const originalLink = safeHttpUrl(ev.link);
 
     let whenText = 'Date announced on original listing';
     if (isDeadline) {
@@ -1228,11 +1242,11 @@
 
           ${ev.description ? `<p class="about">${esc(ev.description)}</p>` : ''}
 
-          <p style="margin-top:20px;">
-            <a href="${esc(ev.link)}" target="_blank" rel="noopener" style="font-size:var(--fs-13);font-weight:600;color:var(--ink-2);display:inline-flex;gap:6px;align-items:center;">
+          ${originalLink ? `<p style="margin-top:20px;">
+            <a href="${esc(originalLink)}" target="_blank" rel="noopener" style="font-size:var(--fs-13);font-weight:600;color:var(--ink-2);display:inline-flex;gap:6px;align-items:center;">
               ${icon('external', 'icon-sm')} View original event page on ${esc(ev.source)}
             </a>
-          </p>
+          </p>` : ''}
 
           ${sameDayFood.length ? `
             <div class="also">
