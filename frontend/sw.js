@@ -16,10 +16,11 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
 
-  // API calls are always network-only to keep event data fresh.
+  // API calls are always network-only (never from this cache). The API itself
+  // decides how long Vercel's CDN may reuse an answer.
   if (url.origin === self.location.origin && url.pathname.startsWith('/api/')) {
     e.respondWith(
-      fetch(e.request, { cache: 'no-store' }).catch(() =>
+      fetch(e.request).catch(() =>
         new Response(
           JSON.stringify({ error: 'Offline and no live data available' }),
           {

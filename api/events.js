@@ -14,6 +14,15 @@ const NO_STORE_HEADERS = {
   "Surrogate-Control": "no-store",
 };
 
+// Successful answers may be kept by Vercel's CDN for a minute, and served stale
+// for up to 5 more minutes while it fetches a fresh copy in the background. The
+// scraper only refreshes the table every half hour or so, so this saves a
+// Supabase round trip (several, past 1000 rows) on almost every visit.
+// max-age=0 keeps browsers from holding on to their own copy.
+const CDN_CACHE_HEADERS = {
+  "Cache-Control": "public, max-age=0, s-maxage=60, stale-while-revalidate=300",
+};
+
 const PAGE_SIZE = 1000;
 const MAX_PAGES = 20;
 
@@ -95,7 +104,7 @@ export default async function handler(req, res) {
     }
 
     applyHeaders(res, CORS_HEADERS);
-    applyHeaders(res, NO_STORE_HEADERS);
+    applyHeaders(res, CDN_CACHE_HEADERS);
 
     return res.status(200).json(data);
   } catch (err) {
