@@ -215,7 +215,11 @@
       return { start: null, end: null, kind: 'ongoing', recurrence_text: s };
     }
     if (/every (monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.test(s)) {
-      return { start: null, end: null, kind: 'recurring', recurrence_text: s };
+      // Keep the weekdays ("Every Monday and Wednesday" -> [1, 3]) so day filters can match them.
+      const dayIdx = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+      const weekdays = [...new Set([...s.matchAll(/\b(sun|mon|tues|wednes|thurs|fri|satur)day\b/gi)]
+        .map((m) => dayIdx[m[1].toLowerCase().slice(0, 3)]))];
+      return { start: null, end: null, kind: 'recurring', recurrence_text: s, weekdays };
     }
 
     // Standard date parsing
@@ -329,6 +333,7 @@
       recurrence_text: dateParsed.recurrence_text,
       // false when the source gave a day but no time (the 9 AM / midnight start is a guess)
       timed: Boolean(dateParsed.timed),
+      weekdays: dateParsed.weekdays || null,
       event_type: item.event_type || (item.category === 'important_date' ? 'Deadline' : 'Campus Event'),
       updated_at: item.updated_at || null,
     };
@@ -550,6 +555,17 @@
         if (DATE_REGEX.test(activeDateFilter) && localIsoDate(e.start) !== activeDateFilter) {
           return false;
         }
+      } else if (e.weekdays && e.weekdays.length) {
+        // Weekly events ("Every Thursday") have no date: show them only on their weekday.
+        // "This week" and "Upcoming" keep them, since they happen every week.
+        let day = null;
+        if (activeDateFilter === 'today') day = now.getDay();
+        else if (activeDateFilter === 'tomorrow') day = (now.getDay() + 1) % 7;
+        else if (DATE_REGEX.test(activeDateFilter)) {
+          const [y, m, d] = activeDateFilter.split('-').map(Number);
+          day = new Date(y, m - 1, d).getDay();
+        }
+        if (day !== null && !e.weekdays.includes(day)) return false;
       }
 
       return true;
