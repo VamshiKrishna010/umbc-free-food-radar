@@ -63,9 +63,7 @@ sequenceDiagram
 │   ├── index.html                # Main application dashboard
 │   ├── styles.css                # Primary styling & theme tokens
 │   ├── script.js                 # Frontend interactions & calendar filtering
-│   ├── event.html                # Event details & related events view
-│   ├── event.css                 # Event details styling
-│   ├── event.js                  # Event details logic & ICS generator
+│   ├── event.html                # Redirects old event links to the main app
 │   ├── manifest.json             # Web App Manifest for PWA installation
 │   ├── sw.js                     # Service Worker for offline caching
 │   └── icon.svg                  # Application icon
