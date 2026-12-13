@@ -2,7 +2,7 @@ import hashlib
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set, cast
 
 # Ensure UTF-8 output on all environments (prevents Windows cp1252 charmap crashes)
@@ -382,11 +382,79 @@ def _cleanup_stale_duplicates():
                     print(f"  [CLEANUP] Failed to delete {sid}: {row_e}")
 
 
+# Rows whose day is more than this many days past, and that no source listed in
+# this run, are deleted so the table (and every page load) doesn't grow forever.
+PRUNE_AFTER_DAYS = 30
+_DAY_KEY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _parse_timestamp(value: Any) -> Optional[datetime]:
+    """Read a Supabase timestamp ("2026-12-13T14:00:00.123+00:00" or "...Z")."""
+    if not value:
+        return None
+    text = str(value).strip().replace("Z", "+00:00")
+    # fromisoformat before Python 3.11 only takes 0, 3 or 6 fraction digits
+    text = re.sub(r"\.(\d+)", lambda m: "." + (m.group(1) + "000000")[:6], text)
+    try:
+        ts = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+
+
+def _old_event_ids(rows: List[Dict[str, Any]], run_started: datetime, today: Optional[datetime] = None) -> List[str]:
+    """IDs of rows dated more than PRUNE_AFTER_DAYS ago that this run didn't refresh.
+
+    Rows without a real day (weekly, "Ongoing", TBA) are kept. Rows a source still
+    lists were re-saved this run (updated_at >= run_started), so they are kept too.
+    """
+    today = today or datetime.now()
+    cutoff = (datetime(today.year, today.month, today.day) - timedelta(days=PRUNE_AFTER_DAYS)).strftime("%Y-%m-%d")
+    old_ids = []
+    for row in rows:
+        rid = str(row.get("id") or "")
+        if not rid:
+            continue
+        day = extract_calendar_date(str(row.get("date") or ""), today=today)
+        if not _DAY_KEY_RE.fullmatch(day) or day >= cutoff:
+            continue
+        updated = _parse_timestamp(row.get("updated_at"))
+        if updated is not None and updated >= run_started:
+            continue
+        old_ids.append(rid)
+    return old_ids
+
+
+def _prune_old_events(run_started: datetime):
+    """Delete events that ended more than PRUNE_AFTER_DAYS ago."""
+    if supabase is None:
+        return
+    rows = load_existing_events()
+    old_ids = _old_event_ids(rows, run_started)
+    if not old_ids:
+        print("  [PRUNE] No old events to remove.")
+        return
+    print(f"  [PRUNE] Removing {len(old_ids)} event(s) dated more than {PRUNE_AFTER_DAYS} days ago...")
+    batch_size = 100
+    for i in range(0, len(old_ids), batch_size):
+        batch = old_ids[i : i + batch_size]
+        try:
+            supabase.table("events").delete().in_("id", batch).execute()
+        except Exception as e:
+            print(f"  [PRUNE] Batch delete failed, falling back to single delete: {e}")
+            for oid in batch:
+                try:
+                    supabase.table("events").delete().eq("id", oid).execute()
+                except Exception as row_e:
+                    print(f"  [PRUNE] Failed to delete {oid}: {row_e}")
+
+
 def save_events(events_list: list):
     if supabase is None:
         return
     events_list = _dedupe_events(events_list)
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    run_started = datetime.now(timezone.utc).replace(microsecond=0)
+    now_iso = run_started.strftime("%Y-%m-%dT%H:%M:%SZ")
     skipped = 0
     valid_rows = []
     seen_row_ids = set()
@@ -429,6 +497,7 @@ def save_events(events_list: list):
     if skipped:
         print(f"  Skipped {skipped} invalid/placeholder events")
     _cleanup_stale_duplicates()
+    _prune_old_events(run_started)
 
 
 def main():
@@ -444,6 +513,13 @@ def main():
         title = (ev.get("title") or "").strip()
         legacy_id = f"ev_{compute_event_fingerprint_hash(title, ev.get('date') or '', legacy_year=True)}" if title else ""
         if legacy_id and legacy_id in seen_ids:
+            return
+        # Old events are pruned from the table, so their IDs leave seen_ids; never
+        # announce an event dated before yesterday if a source lists it again.
+        # (Yesterday, not today: the runner's clock is UTC, already tomorrow on a
+        # Baltimore evening.)
+        day = extract_calendar_date(ev.get("date") or "")
+        if _DAY_KEY_RE.fullmatch(day) and day < (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d"):
             return
         if eid and eid not in seen_ids and _is_valid_event(ev):
             seen_ids.add(eid)
