@@ -207,6 +207,52 @@
     return 'UMBC Campus';
   }
 
+  // The string with one regex match cut out (used to drop the date before reading times).
+  function withoutMatch(s, m) {
+    return `${s.slice(0, m.index)} ${s.slice(m.index + m[0].length)}`;
+  }
+
+  function to24h(h, m, ap) {
+    let hrs = h;
+    if (ap === 'pm' && hrs < 12) hrs += 12;
+    if (ap === 'am' && hrs === 12) hrs = 0;
+    return [hrs, m];
+  }
+
+  // Clock times in a date string, or null when there is no time with AM/PM.
+  // A range's first time may leave out AM/PM: "6 - 8 PM" is 6 to 8 PM and
+  // "11 - 1 PM" is 11 AM to 1 PM. An end before the start ("9 PM - 1 AM") is on
+  // the next day. Returns { start: [h, m], end: [h, m] | null, endNextDay }.
+  function readTimes(s) {
+    const range = s.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|\u2013|\u2014|to|until)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
+    if (range) {
+      const endAp = range[6].toLowerCase();
+      const end = to24h(parseInt(range[4], 10), parseInt(range[5] || '0', 10), endAp);
+      const sh = parseInt(range[1], 10);
+      const sm = parseInt(range[2] || '0', 10);
+      let start;
+      if (range[3]) {
+        start = to24h(sh, sm, range[3].toLowerCase());
+      } else {
+        start = to24h(sh, sm, endAp);
+        // "11 - 1 PM": 11 PM would come after 1 PM, so the start is 11 AM.
+        if (sh <= 12 && start[0] * 60 + start[1] > end[0] * 60 + end[1]) {
+          start = to24h(sh, sm, endAp === 'pm' ? 'am' : 'pm');
+        }
+      }
+      const endNextDay = end[0] * 60 + end[1] <= start[0] * 60 + start[1];
+      return { start, end, endNextDay };
+    }
+    const all = [...s.matchAll(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/gi)];
+    if (!all.length) return null;
+    const toTime = (m) => to24h(parseInt(m[1], 10), parseInt(m[2] || '0', 10), m[3].toLowerCase());
+    const start = toTime(all[0]);
+    let end = all.length > 1 ? toTime(all[1]) : null;
+    // Two unrelated times ("doors 7 PM, show 6 PM") are not a range.
+    if (end && end[0] * 60 + end[1] <= start[0] * 60 + start[1]) end = null;
+    return { start, end, endNextDay: false };
+  }
+
   function parseEventDate(rawDateStr) {
     if (!rawDateStr) return { start: null, end: null, kind: 'ongoing', recurrence_text: 'Check website for times' };
     const s = String(rawDateStr).trim();
@@ -252,20 +298,16 @@
       const day = parseInt(slashMatch[2], 10);
       start = new Date(yr, mo, day);
 
-      // Check for time: e.g. 2:15 PM
-      const timeMatch = s.match(/(\d{1,2}):(\d{2})\s*(am|pm)/i);
-      if (timeMatch) {
-        let hrs = parseInt(timeMatch[1], 10);
-        const mins = parseInt(timeMatch[2], 10);
-        const ap = timeMatch[3].toLowerCase();
-        if (ap === 'pm' && hrs < 12) hrs += 12;
-        if (ap === 'am' && hrs === 12) hrs = 0;
-        start.setHours(hrs, mins, 0, 0);
+      // Times like "2:15 PM", "6 PM" or "6 - 8 PM", read with the date taken out.
+      const times = readTimes(withoutMatch(s, slashMatch));
+      if (times) {
+        start.setHours(times.start[0], times.start[1], 0, 0);
+        if (times.end) end = new Date(yr, mo, day + (times.endNextDay ? 1 : 0), times.end[0], times.end[1], 0, 0);
       } else {
         start.setHours(9, 0, 0, 0);
       }
-      end = new Date(start.getTime() + HOUR);
-      return { start, end, kind, recurrence_text: null, timed: Boolean(timeMatch) };
+      if (!end) end = new Date(start.getTime() + HOUR);
+      return { start, end, kind, recurrence_text: null, timed: Boolean(times) };
     }
 
     // 3. Format: Month Name Day, e.g. "Oct 12, 2026 12:00 PM - 1:30 PM"
@@ -285,26 +327,15 @@
       }
       start = new Date(yr, mo, day);
 
-      const timeMatches = [...s.matchAll(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)/gi)];
-      if (timeMatches.length > 0) {
-        let hrs = parseInt(timeMatches[0][1], 10);
-        const mins = parseInt(timeMatches[0][2] || '0', 10);
-        const ap = timeMatches[0][3].toLowerCase();
-        if (ap === 'pm' && hrs < 12) hrs += 12;
-        if (ap === 'am' && hrs === 12) hrs = 0;
-        start.setHours(hrs, mins, 0, 0);
-
-        if (timeMatches.length > 1) {
-          let eHrs = parseInt(timeMatches[1][1], 10);
-          const eMins = parseInt(timeMatches[1][2] || '0', 10);
-          const eAp = timeMatches[1][3].toLowerCase();
-          if (eAp === 'pm' && eHrs < 12) eHrs += 12;
-          if (eAp === 'am' && eHrs === 12) eHrs = 0;
-          end = new Date(yr, mo, day, eHrs, eMins, 0, 0);
-        }
+      // Read times with the date taken out, so the day ("Dec 12 - 8 PM") is never
+      // mistaken for an hour.
+      const times = readTimes(withoutMatch(s, monthMatch));
+      if (times) {
+        start.setHours(times.start[0], times.start[1], 0, 0);
+        if (times.end) end = new Date(yr, mo, day + (times.endNextDay ? 1 : 0), times.end[0], times.end[1], 0, 0);
       }
       if (!end) end = new Date(start.getTime() + HOUR);
-      return { start, end, kind, recurrence_text: null, timed: timeMatches.length > 0 };
+      return { start, end, kind, recurrence_text: null, timed: Boolean(times) };
     }
 
     return { start: null, end: null, kind: 'ongoing', recurrence_text: s };
