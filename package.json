@@ -1,7 +1,7 @@
 {
   "scripts": {
     "test": "npm run test:web && npm run test:scraper",
-    "test:web": "node --test tests/frontend.test.mjs",
+    "test:web": "node --test tests/frontend.test.mjs tests/middleware.test.mjs",
     "test:scraper": "python3 -m unittest discover -s backend/tests"
   },
   "dependencies": {
