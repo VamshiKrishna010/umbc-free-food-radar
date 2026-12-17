@@ -9,6 +9,7 @@ Automated dashboard for UMBC: important dates, free food events, and campus acti
 - **Discord Alerts:** New food events posted to Discord when `DISCORD_WEBHOOK_URL` is configured
 - **PWA:** Installable on mobile devices; works offline with cached data
 - **Favorites, Share, Mini Calendar & Date Filter:** Save events to favorites, share via Web Share API, filter by date or time range
+- **Near filter:** Pick one or more buildings or areas (The Commons, UC, RAC, Library, ITE, residence halls, Online...) to see only the food and events there
 - **Auto-update:** Scheduled GitHub Actions runs every 30 minutes
 
 *Note: Handshake requires student login and cannot be scraped. Career events appear via myUMBC groups and career center pages.*
