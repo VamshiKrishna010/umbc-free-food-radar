@@ -5,8 +5,8 @@ const RATE_LIMIT_WINDOW_MS = 60_000;
 // for, and Vercel's CDN answers it from a one-minute copy, so it hardly costs a
 // database call. Campus Wi-Fi puts many students behind a few shared addresses,
 // so this limit is high enough for a whole lunchtime crowd on one address.
-// Anything else (a ?id= lookup, or a query string that skips the CDN copy) goes
-// to Supabase every time, so it keeps the old, tighter limit.
+// Anything else (a ?id= lookup, or another method) goes to Supabase every time,
+// so it keeps the old, tighter limit. Other query strings are redirected below.
 const LIMITS = {
   list: 600,
   other: 60,
@@ -29,7 +29,31 @@ function bucketFor(request) {
   return request.method === "GET" && path === "/api/events" && url.search === "" ? "list" : "other";
 }
 
+// /api/events takes one option, ?id=. Any other query string ("?nocache=1",
+// "?utm_source=...") would make Vercel's CDN keep a separate copy, so each new
+// one would page through Supabase again. Send those to the plain list (or to
+// just ?id=) instead. The redirect costs no database call, so it isn't counted.
+function canonicalEventsUrl(request) {
+  if (request.method !== "GET") return null;
+  const url = new URL(request.url);
+  if (url.pathname.replace(/\/+$/, "") !== "/api/events" || url.search === "") return null;
+  const keys = [...url.searchParams.keys()];
+  const id = url.searchParams.get("id");
+  if (keys.length === 1 && keys[0] === "id" && id) return null;
+  const target = new URL("/api/events", url);
+  if (id) target.searchParams.set("id", id);
+  return target;
+}
+
 export default function middleware(request) {
+  const canonical = canonicalEventsUrl(request);
+  if (canonical) {
+    return new Response(null, {
+      status: 308,
+      headers: { Location: canonical.toString(), "Cache-Control": "public, max-age=3600" },
+    });
+  }
+
   const ip =
     request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
     request.headers.get("x-real-ip") ||
