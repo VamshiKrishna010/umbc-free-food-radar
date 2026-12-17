@@ -1,0 +1,26 @@
+name: Tests
+
+# Runs the date, calendar and food-detector tests on every push and pull request.
+# Uses the Node and Python that come with the runner, so nothing is installed.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - name: Website tests (frontend/script.js)
+        run: node --test tests/frontend.test.mjs
+
+      - name: Scraper tests (backend)
+        run: python3 -m unittest discover -s backend/tests -v

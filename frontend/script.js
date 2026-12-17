@@ -1649,6 +1649,15 @@
     },
   };
 
+  // The Node tests (tests/frontend.test.mjs) set this flag before loading the file
+  // so they can call the date and calendar helpers. Browsers never set it.
+  if (window.__FOOD_RADAR_TEST__) {
+    window.__FOOD_RADAR_TEST__.exports = {
+      parseEventDate, readTimes, localIsoDate, safeHttpUrl, isSafeId, isLegacyLinkId,
+      icsText, icsFold, buildIcs, extractFoodItems, extractLocation, normalizeEvent,
+    };
+  }
+
   // --- Document Event Listeners ---
   document.addEventListener('DOMContentLoaded', () => {
     // Theme button

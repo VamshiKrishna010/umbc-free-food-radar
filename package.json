@@ -1,4 +1,9 @@
 {
+  "scripts": {
+    "test": "npm run test:web && npm run test:scraper",
+    "test:web": "node --test tests/frontend.test.mjs",
+    "test:scraper": "python3 -m unittest discover -s backend/tests"
+  },
   "dependencies": {
     "@vercel/speed-insights": "^2.0.0"
   }
