@@ -217,6 +217,30 @@ test('extractLocation stops at the words after a room', () => {
   assert.equal(extractLocation('Engineering 2026 kickoff'), 'Engineering');
 });
 
+test('areaOf groups locations by building for the Near filter', () => {
+  const { areaOf } = loadApp(DEC_17);
+  const cases = [
+    ['The Commons 331', 'The Commons'], ['Skylight Room', 'The Commons'],
+    ['University Center 312', 'University Center'], ['UC Ballroom', 'University Center'],
+    ['Retriever Activities Center', 'RAC'], ['RAC Main Gym', 'RAC'],
+    ['AOK Library Gallery', 'Library'], ['Albin O. Kuhn Library, 7th floor', 'Library'],
+    ['ITE 104', 'ITE'], ['Information Technology and Engineering 233', 'ITE'],
+    ['Engineering 023', 'Engineering'],
+    ['Chesapeake Employers Insurance Arena', 'Event Center'], ['Chesapeake Hall lobby', 'Residence halls'],
+    ['Performing Arts and Humanities Building 216', 'Performing Arts'],
+    ['Fine Arts Recital Hall', 'Fine Arts'], ['Public Policy 105', 'Public Policy'],
+    ['ILSB 233', 'ILSB'], ['Math & Psychology 101', 'Math & Psychology'],
+    ['Meyerhoff Chemistry 030', 'Sciences'], ['Sondheim 207', 'Sondheim'], ['Sherman Hall', 'Sherman'],
+    ['Lecture Hall 5', 'Lecture halls'], ['Patapsco Hall', 'Residence halls'],
+    ['Zoom', 'Online'], ['Online (Webex)', 'Online'], ['Commons 331 or Zoom', 'The Commons'],
+    ['Baltimore Inner Harbor', 'Somewhere else'], ['Cafe on campus', 'Somewhere else'],
+    ['UMBC Campus', 'Not listed'], ['', 'Not listed'], ['TBA', 'Not listed'],
+  ];
+  for (const [loc, area] of cases) assert.equal(areaOf(loc), area, loc);
+  // "uc" and "rac" inside ordinary words are not the buildings.
+  assert.equal(areaOf('Educators lounge, Rachel Carson room'), 'Somewhere else');
+});
+
 test('extractFoodItems names real food words only', () => {
   const { extractFoodItems } = loadApp(DEC_17);
   assert.deepEqual([...extractFoodItems('Free pizza and cookies after the talk', '')].sort(), ['Cookies', 'Pizza']);

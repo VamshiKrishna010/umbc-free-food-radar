@@ -76,6 +76,8 @@
 
   let selectedSources = new Set();
   let showSourcesPopover = false;
+  let selectedAreas = new Set();
+  let showAreaPopover = false;
   let showDatePopover = false;
   let freeFoodOnlyFilter = false;
   let searchQuery = '';
@@ -249,6 +251,43 @@
     return (room.length ? `${place}: ${room.join(' ')}` : place).slice(0, 45);
   }
 
+  // The building or area an event is in, for the "Near" filter. Reads the
+  // location text (the source's own field, or what extractLocation found).
+  // Order matters: the Event Center (Chesapeake Employers arena) comes before
+  // the Chesapeake residence hall, and Online comes last.
+  const AREA_RULES = [
+    ['The Commons', /\b(the )?commons\b|\bskylight room\b|\bfireside lounge\b|\bflat tuesday\b/i],
+    ['University Center', /\b([Uu]niversity [Cc]enter|UC)\b/],
+    ['RAC', /\b([Rr]etriever [Aa]ctivities [Cc]enter|RAC)\b/],
+    ['Library', /\b(aok|albin o\.? kuhn)\b|\blibrary\b/i],
+    ['Event Center', /\b(event center|events center|chesapeake employers)/i],
+    ['ITE', /\bITE\b|\binformation technology (and|&) engineering\b/i],
+    ['Engineering', /\bengineering\b|\bENGR\b/i],
+    ['Performing Arts', /\bperforming arts\b|\bPAHB\b|\bproscenium\b/i],
+    ['Fine Arts', /\bfine arts\b/i],
+    ['Public Policy', /\bpublic policy\b/i],
+    ['ILSB', /\bILSB\b|\binterdisciplinary life sciences\b/i],
+    ['Math & Psychology', /\bmath(ematics)?\s*(&|and)?\s*psych(ology)?\b/i],
+    ['Sciences', /\b(biological sciences|biology|chemistry|physics|meyerhoff)\b/i],
+    ['Sondheim', /\bsondheim\b/i],
+    ['Sherman', /\bsherman\b/i],
+    ['Lecture halls', /\blecture hall\b/i],
+    ['Residence halls', /\b(potomac|patapsco|chesapeake|susquehanna|erickson|harbor hall|walker avenue|west hill|hillside apartments|terrace apartments|true grits?|residence hall|residential life)\b/i],
+    // Last, so a hybrid "Commons 331 or Zoom" counts as the Commons.
+    ['Online', /\b(online|virtual(ly)?|zoom|webex|teams meeting|livestream)\b/i],
+  ];
+  const AREA_OTHER = 'Somewhere else';
+  const AREA_NONE = 'Not listed';
+
+  function areaOf(location) {
+    const loc = (location || '').trim();
+    if (!loc || /^(umbc( campus)?|tba|tbd|campus)$/i.test(loc)) return AREA_NONE;
+    for (const [label, pattern] of AREA_RULES) {
+      if (pattern.test(loc)) return label;
+    }
+    return AREA_OTHER;
+  }
+
   // The string with one regex match cut out (used to drop the date before reading times).
   function withoutMatch(s, m) {
     return `${s.slice(0, m.index)} ${s.slice(m.index + m[0].length)}`;
@@ -398,6 +437,7 @@
       description: item.description || '',
       link: item.link || DEFAULT_EVENT_LINK,
       location: location,
+      area: areaOf(location),
       food_keyword: item.food_keyword || (foodItems.length ? foodItems[0] : ''),
       food_items: foodItems,
       start: dateParsed.start,
@@ -600,6 +640,11 @@
 
       // 2. Source filter
       if (selectedSources.size > 0 && !selectedSources.has(e.source)) {
+        return false;
+      }
+
+      // 2b. Near filter (building or area)
+      if (selectedAreas.size > 0 && !selectedAreas.has(e.area)) {
         return false;
       }
 
@@ -834,11 +879,13 @@
 
     // Available sources for popover
     const sourceCounts = new Map();
+    const areaCounts = new Map();
     allEvents.forEach((e) => {
       if (activeView === 'food' && e.category !== 'food_event') return;
       if (activeView === 'events' && e.category !== 'campus_event') return;
       if (activeView === 'deadlines' && e.category !== 'important_date') return;
       sourceCounts.set(e.source, (sourceCounts.get(e.source) || 0) + 1);
+      areaCounts.set(e.area, (areaCounts.get(e.area) || 0) + 1);
     });
 
     let left = '';
@@ -862,6 +909,12 @@
             ${icon('sliders', 'icon-sm')}Sources${selectedSources.size ? `<span class="n">${selectedSources.size}</span>` : ''}${icon('chev-down', 'icon-sm')}
           </button>
           ${showSourcesPopover ? renderSourcesPopover(sourceCounts) : ''}
+        </div>
+        <div class="dropdown" data-popover="area">
+          <button class="chip menu ${selectedAreas.size ? 'has-value' : ''}" aria-haspopup="dialog" aria-expanded="${showAreaPopover ? 'true' : 'false'}" onclick="window.app.toggleAreaPopover(event)">
+            ${icon('pin', 'icon-sm')}Near${selectedAreas.size ? `<span class="n">${selectedAreas.size}</span>` : ''}${icon('chev-down', 'icon-sm')}
+          </button>
+          ${showAreaPopover ? renderAreaPopover(areaCounts) : ''}
         </div>
       `;
 
@@ -891,7 +944,7 @@
 
     // While a popover is open the toolbar is lifted above the bottom nav, so the
     // phone-size sheet (fixed to the bottom of the screen) is not covered by it.
-    const popOpen = showSourcesPopover || showDatePopover;
+    const popOpen = showSourcesPopover || showDatePopover || showAreaPopover;
     return `
       <div class="toolbar ${popOpen ? 'pop-open' : ''}">
         <div class="wrap">
@@ -923,7 +976,7 @@
       <div class="popover-scrim mobile-only" onclick="window.app.toggleSourcesPopover(event)"></div>
       <div class="popover" role="dialog" aria-label="Filter by source" onclick="event.stopPropagation()">
         <h4>Filter by campus source</h4>
-        ${[...sourceCounts.entries()].map(([srcName, srcCount]) => {
+        ${[...sourceCounts.entries(), ...[...selectedSources].filter((x) => !sourceCounts.has(x)).map((x) => [x, 0])].map(([srcName, srcCount]) => {
           const isSelected = selectedSources.has(srcName);
           return `
             <div class="check-row ${isSelected ? 'on' : ''}" data-source="${esc(srcName)}" onclick="window.app.toggleSourceSelection(this.dataset.source)">
@@ -936,6 +989,36 @@
         <div class="popover-foot">
           <button class="text-btn" onclick="window.app.clearSources()">Clear all</button>
           <button class="text-btn strong" onclick="window.app.toggleSourcesPopover()">Apply</button>
+        </div>
+      </div>
+    `;
+  }
+
+  // "Near": pick one or more buildings or areas. Busiest first; "Somewhere else"
+  // and "Not listed" go last. An area that is picked stays in the list even when
+  // this page has none, so it can still be unticked.
+  function renderAreaPopover(areaCounts) {
+    const counts = new Map(areaCounts);
+    selectedAreas.forEach((a) => { if (!counts.has(a)) counts.set(a, 0); });
+    const tail = (a) => (a === AREA_NONE ? 2 : a === AREA_OTHER ? 1 : 0);
+    const areas = [...counts.entries()].sort((x, y) => tail(x[0]) - tail(y[0]) || y[1] - x[1] || x[0].localeCompare(y[0]));
+    return `
+      <div class="popover-scrim mobile-only" onclick="window.app.toggleAreaPopover(event)"></div>
+      <div class="popover area-popover" role="dialog" aria-label="Filter by building or area" onclick="event.stopPropagation()">
+        <h4>Near a building or area</h4>
+        ${areas.map(([area, n]) => {
+          const isSelected = selectedAreas.has(area);
+          return `
+            <div class="check-row ${isSelected ? 'on' : ''}" role="checkbox" aria-checked="${isSelected}" tabindex="0" data-area="${esc(area)}" onclick="window.app.toggleAreaSelection(this.dataset.area)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();window.app.toggleAreaSelection(this.dataset.area)}">
+              <span class="box">${isSelected ? icon('check', 'icon-sm') : ''}</span>
+              ${esc(area)}
+              <span class="n">${n}</span>
+            </div>
+          `;
+        }).join('')}
+        <div class="popover-foot">
+          <button class="text-btn" onclick="window.app.clearAreas()">Clear all</button>
+          <button class="text-btn strong" onclick="window.app.toggleAreaPopover()">Apply</button>
         </div>
       </div>
     `;
@@ -1570,7 +1653,27 @@
     toggleSourcesPopover(ev) {
       if (ev) ev.stopPropagation();
       showSourcesPopover = !showSourcesPopover;
-      if (showSourcesPopover) showDatePopover = false;
+      if (showSourcesPopover) { showDatePopover = false; showAreaPopover = false; }
+      renderApp();
+    },
+
+    toggleAreaPopover(ev) {
+      if (ev) ev.stopPropagation();
+      showAreaPopover = !showAreaPopover;
+      if (showAreaPopover) { showDatePopover = false; showSourcesPopover = false; }
+      renderApp();
+    },
+
+    toggleAreaSelection(area) {
+      if (typeof area !== 'string') return;
+      if (selectedAreas.has(area)) selectedAreas.delete(area);
+      else selectedAreas.add(area);
+      renderApp();
+    },
+
+    clearAreas() {
+      selectedAreas.clear();
+      showAreaPopover = false;
       renderApp();
     },
 
@@ -1579,6 +1682,7 @@
       showDatePopover = !showDatePopover;
       if (showDatePopover) {
         showSourcesPopover = false;
+        showAreaPopover = false;
         // Open on the picked day's month, or this month.
         if (DATE_REGEX.test(activeDateFilter)) {
           const [y, m] = activeDateFilter.split('-').map(Number);
@@ -1612,6 +1716,7 @@
       searchQuery = '';
       activeDateFilter = 'upcoming';
       selectedSources.clear();
+      selectedAreas.clear();
       freeFoodOnlyFilter = false;
       const sInput = document.getElementById('searchInput');
       if (sInput) sInput.value = '';
@@ -1689,7 +1794,7 @@
   if (window.__FOOD_RADAR_TEST__) {
     window.__FOOD_RADAR_TEST__.exports = {
       parseEventDate, readTimes, localIsoDate, safeHttpUrl, isSafeId, isLegacyLinkId,
-      icsText, icsFold, buildIcs, extractFoodItems, extractLocation, normalizeEvent,
+      icsText, icsFold, buildIcs, extractFoodItems, extractLocation, areaOf, normalizeEvent,
     };
   }
 
@@ -1786,9 +1891,10 @@
         if (openEventId) {
           window.app.closeDrawer();
         }
-        if (showSourcesPopover || showDatePopover) {
+        if (showSourcesPopover || showDatePopover || showAreaPopover) {
           showSourcesPopover = false;
           showDatePopover = false;
+          showAreaPopover = false;
           renderApp();
         }
       }
@@ -1800,6 +1906,7 @@
       let changed = false;
       if (showSourcesPopover && !inside('sources')) { showSourcesPopover = false; changed = true; }
       if (showDatePopover && !inside('date')) { showDatePopover = false; changed = true; }
+      if (showAreaPopover && !inside('area')) { showAreaPopover = false; changed = true; }
       if (changed) renderApp();
     });
 
