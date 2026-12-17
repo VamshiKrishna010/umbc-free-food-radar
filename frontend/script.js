@@ -179,24 +179,31 @@
   }
 
   // --- Date & Content Normalization Engine ---
+  // Food tags shown on a row and used by "Free food only". Whole words only, so
+  // "team", "steam", "production" or "Sodality" don't turn into Tea, Produce or Soda.
   const FOOD_KEYWORDS_MAP = [
-    'pizza', 'cookies', 'coffee', 'tea', 'bagels', 'tacos', 'pancakes', 'popcorn',
-    'candy', 'donuts', 'soda', 'snacks', 'groceries', 'produce', 'lunch', 'breakfast',
-    'samosa', 'burrito', 'ice cream', 'bbq', 'refreshments'
+    ['Pizza', /\bpizzas?\b/], ['Cookies', /\bcookies?\b/], ['Coffee', /\bcoffee\b/],
+    ['Tea', /\bteas?\b/], ['Bagels', /\bbagels?\b/], ['Tacos', /\btacos?\b/],
+    ['Pancakes', /\bpancakes?\b/], ['Popcorn', /\bpopcorn\b/], ['Candy', /\b(?:candy|candies)\b/],
+    ['Donuts', /\b(?:donuts?|doughnuts?)\b/], ['Soda', /\bsodas?\b/], ['Snacks', /\bsnacks?\b/],
+    ['Groceries', /\b(?:groceries|grocery)\b/],
+    // "produce" is also a verb ("students will produce a film"), so only the food kind counts.
+    ['Produce', /\b(?:fresh\s+produce|produce\s+(?:giveaway|distribution|market|stand|pantry|box(?:es)?))\b/],
+    ['Lunch', /\blunch(?:es)?\b/], ['Breakfast', /\bbreakfasts?\b/], ['Samosa', /\bsamosas?\b/],
+    ['Burrito', /\bburritos?\b/], ['Ice cream', /\bice\s+cream\b/], ['Bbq', /\b(?:bbq|barbecue)\b/],
+    ['Refreshments', /\brefreshments?\b/],
   ];
 
   function extractFoodItems(text, keyword) {
-    const found = new Set();
+    const found = [];
     const combined = `${keyword || ''} ${text || ''}`.toLowerCase();
-    for (const item of FOOD_KEYWORDS_MAP) {
-      if (combined.includes(item)) {
-        found.add(item.charAt(0).toUpperCase() + item.slice(1));
-      }
+    for (const [label, pattern] of FOOD_KEYWORDS_MAP) {
+      if (pattern.test(combined)) found.push(label);
     }
-    if (found.size === 0 && keyword) {
-      found.add(keyword.charAt(0).toUpperCase() + keyword.slice(1));
+    if (found.length === 0 && keyword) {
+      found.push(keyword.charAt(0).toUpperCase() + keyword.slice(1));
     }
-    return [...found];
+    return found;
   }
 
   function extractLocation(text, rawLocation) {
