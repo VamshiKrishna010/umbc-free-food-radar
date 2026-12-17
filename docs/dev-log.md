@@ -154,6 +154,27 @@ Running notes of bugs found and features added by the daily dev runs.
 - **Change:** the plain event list (`GET /api/events`, no query string), which every page load asks for and the CDN answers from its one-minute copy, now allows 600 a minute per address. Everything else (a `?id=` lookup, or any query string, which skips the CDN copy and goes to Supabase) keeps 60 a minute, counted separately. The 429 answer says `no-store` so the CDN never keeps it.
 - **How I checked:** `tests/middleware.test.mjs`: 600 list requests pass and the 601st gets 429 with Retry-After; another address is counted apart; `?id=` and `?nocache=1` stop at 60 without using up the list's count; POST counts as "other". The first two tests fail on the old file. Counts are still kept per server copy (feature 7), so the real limit is uneven. Not tried on the live site.
 
+## 2026-12-17 (evening run)
+
+### Added: a Near filter for buildings and areas (backlog feature 4)
+- **Why:** people want food close to where they are, and the list only let you filter by source.
+- **Files:** `frontend/script.js` (`areaOf`, `AREA_RULES`, `renderAreaPopover`, the filter in `getFilteredEvents`, `toggleAreaPopover`, `toggleAreaSelection`, `clearAreas`), `frontend/styles.css`, `frontend/index.html` (styles v=7, script v=12).
+- **Change:** the Free food and Events toolbars get a Near chip next to Sources. It lists the areas that page's events are in, busiest first, with counts: The Commons (Skylight Room and Fireside Lounge count as the Commons), University Center, RAC, Library, Event Center, ITE, Engineering, Performing Arts, Fine Arts, Public Policy, ILSB, Math & Psychology, Sciences (Biology, Chemistry, Physics, Meyerhoff), Sondheim, Sherman, Lecture halls, Residence halls and Online, then "Somewhere else" and "Not listed". Ticking areas shows only those events. It closes on an outside click, Escape, or when Pick a date or Sources opens, and Reset filters clears it. "UC" and "RAC" only match as capital-letter words, so "Educators" and "Rachel" don't count. A hybrid "Commons 331 or Zoom" counts as the Commons.
+- **Small fix in the same place:** a picked source (or area) used to vanish from its list on a page with no events from it, so you couldn't untick it without Clear all. It now stays with a 0.
+- **How I checked:** a unit test for `areaOf` with 32 locations, and jsdom with five events: the popover listed The Commons 2, ITE 1, University Center 1; ticking The Commons left only its two events and the chip showed 1; opening Sources closed it; outside click and Escape closed it; on the Events page the picked area stayed with 0; Clear all and Reset filters brought every event back. Not tried in a real browser or on the live site, so the popover's look is unchecked.
+
+### Fixed: locations swallowed the words after a room (backlog bug 15)
+- **Bug:** when a source gives no location, `extractLocation` read it from the description and took every word after a colon, up to 45 characters: "University Center: Ballroom for pizza" became the whole phrase.
+- **File:** `frontend/script.js` (`extractLocation`, `LOCATION_REGEX`, `LOCATION_STOP_WORDS`).
+- **Change:** the room after a colon stops at words like for, to, from, and, at, day names, "today", a time like "7 PM", and after four words. A 3-digit room number after a building is kept ("ITE 104" instead of "ITE"), unless it is a time ("ITE 230pm"). "the Commons" found mid-sentence is shown as "The Commons".
+- **How I checked:** new unit tests (Ballroom, "Commons: 331 from 7 PM", "UC: 312 7 PM to 9 PM", Skylight Room, a long name cut at four words, a year after "Engineering"). The old code fails them.
+
+### Fixed: a query string made the event list skip the CDN copy (backlog bug 16)
+- **Bug:** `/api/events?anything` was cached as its own URL, so each new query string made the API page through Supabase again (up to 20 requests).
+- **Files:** `middleware.js`, `tests/middleware.test.mjs`.
+- **Change:** a GET to `/api/events` with any query string other than a plain `?id=` gets a 308 redirect to `/api/events` (or to just `?id=` when an id was there too). The redirect isn't counted by the rate limit, since it costs no database call. The website never adds a query string, so it is unaffected.
+- **How I checked:** new middleware tests: `?nocache=1`, `?utm_source=...`, a trailing slash, an empty `?id=` and `?id=ev_1&nocache=1` redirect to the right place; 700 redirects don't block that address's `?id=` lookups; plain `?id=`, other API paths and POSTs are left alone. Not tried on the live site, so how Vercel's CDN treats the redirect is unchecked.
+
 ## Backlog (ranked, Dec 11 2026 review)
 
 Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first, then features, each roughly in the order I'd do them. Size: tiny (minutes), small (one run), medium (a run or two), large (several runs).
@@ -175,16 +196,16 @@ Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first
 
 14. **Done Dec 13.** ~~`frontend/event.js` and `event.css` are dead code.~~ `event.html` only redirects, so nothing loads them, and feature 2 below (related events on the event page) no longer applies. Fix: delete both files. Tiny.
 
-15. **Locations can swallow the words after them.** `extractLocation` reads "University Center: Ballroom for pizza" as the location "University Center: Ballroom for pizza" (the part after the colon takes every word up to 45 characters). Only happens when the source gives no location. Fix: stop at a comma, period or words like "for" and "to". Small.
-16. **A query string makes the event list skip the CDN copy.** `/api/events?anything` is cached as a different URL, so each new query string makes the API page through Supabase again. The rate limit now keeps those at 60 a minute per address; the API could also ignore or reject unknown query strings. Small.
+15. **Done Dec 17 (evening).** ~~Locations can swallow the words after them.~~ `extractLocation` reads "University Center: Ballroom for pizza" as the location "University Center: Ballroom for pizza" (the part after the colon takes every word up to 45 characters). Only happens when the source gives no location. Fix: stop at a comma, period or words like "for" and "to". Small.
+16. **Done Dec 17 (evening).** ~~A query string makes the event list skip the CDN copy.~~ `/api/events?anything` is cached as a different URL, so each new query string makes the API page through Supabase again. The rate limit now keeps those at 60 a minute per address; the API could also ignore or reject unknown query strings. Small.
 
-**Next up (Dec 17):** features 4 (Near filter) and 6 (smoother popovers), then 15 and 16. 3 still waits on the Discord invite link. Run `npm test` before every push.
+**Next up (Dec 17 evening):** feature 6 (smoother popovers), then a check of the Near filter on a phone, and a look at real scraped locations to see how many land in "Somewhere else". 3 still waits on the Discord invite link. Run `npm test` before every push.
 
 ### Features
 1. **Done Dec 12.** ~~Cache the event list at Vercel's edge.~~ `api/events.js` sends `no-store`, so every visit hits Supabase (several requests once the table passes 1,000 rows). The scraper runs about every half hour, so `s-maxage=60, stale-while-revalidate=300` would make loads faster and cut database calls a lot. Also eases bug 9. Small.
 2. **No longer applies (event page removed Dec 13).** ~~Light API option for related events.~~ The event page downloads the whole list to show 5 related events; a `?related=` option (same category, upcoming, limit 5) would be lighter. Small.
 3. **Done Dec 17.** ~~Tests for the date code.~~ A small `node --test` file for `parseEventDate`, `localIsoDate` and the `.ics` builders, and a `pytest` file for `extract_calendar_date`, would catch the kinds of bugs fixed this week. Small.
-4. **Filter by building or area.** Locations are already pulled out (`extractLocation`); a "Near" chip (Commons, UC, RAC, Library, ITE...) would help people find food close to them. Medium.
+4. **Done Dec 17 (evening).** ~~Filter by building or area.~~ Locations are already pulled out (`extractLocation`); a "Near" chip (Commons, UC, RAC, Library, ITE...) would help people find food close to them. Medium.
 5. **Alerts in the browser without Discord.** Let people opt in to a notification when new free food is posted, using the service worker that already exists. Needs a small server piece to send pushes. Large.
 6. **Smoother popovers.** Popovers and the event drawer replay their slide-in animation on every re-render (each source ticked, each month arrow), because the whole app re-renders with `innerHTML`. Medium.
 7. **Shared rate limit.** Keep the rate-limit counts in a shared store (for example Vercel KV) so they're the same on every server copy. Medium, and maybe not needed after feature 1.
