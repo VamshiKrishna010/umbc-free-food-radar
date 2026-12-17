@@ -203,6 +203,8 @@ button { font: inherit; color: inherit; }
   position: absolute; top: calc(100% + 8px); left: 0; z-index: 40; width: 280px;
   background: var(--surface); border-radius: var(--r-l); box-shadow: var(--shadow-pop); padding: 8px; border: 1px solid var(--line);
 }
+/* The Near list can be long; scroll inside the popover on desktop. */
+.area-popover { max-height: min(70vh, 520px); overflow-y: auto; }
 .popover h4 { margin: 6px 8px 8px; font-size: var(--fs-13); color: var(--ink-3); font-weight: 600; }
 .check-row { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 8px; font-size: var(--fs-13); font-weight: 500; cursor: pointer; user-select: none; }
 .check-row:hover { background: var(--surface-2); }
