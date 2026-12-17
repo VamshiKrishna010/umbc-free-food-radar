@@ -75,6 +75,7 @@ sequenceDiagram
 │   │   └── notifier.py           # Discord webhook notifications
 │   ├── database/                 # Database migrations & schemas
 │   │   └── supabase_migration.sql# Supabase SQL schema & RLS policies
+│   ├── tests/test_core.py        # Scraper tests (dates, IDs, cleanup, food detector)
 │   ├── main.py                   # Scraper orchestrator & Supabase upsert
 │   ├── verify_setup.py           # Smoke test script for setup verification
 │   ├── requirements.txt          # Python dependencies
@@ -83,9 +84,11 @@ sequenceDiagram
 ├── api/                          # Serverless backend endpoints (Vercel)
 │   └── events.js                 # Proxy endpoint for Supabase events
 │
+├── tests/                        # Website and rate-limit tests (node --test)
 ├── middleware.js                 # Edge middleware for rate limiting
 ├── vercel.json                   # Vercel deployment configuration & rewrites
 ├── .github/workflows/scraper.yml # GitHub Actions automated cron job
+├── .github/workflows/tests.yml   # Runs the tests on every push
 ├── .env.example                  # Environment configuration template
 └── README.md
 ```
@@ -145,3 +148,13 @@ sequenceDiagram
   ```bash
   python -m http.server 8000 -d frontend
   ```
+
+### 4. Tests
+
+Run every test with nothing to install (Node 20+ and Python 3.10+):
+
+```bash
+npm test
+```
+
+`npm run test:web` runs only the website and rate-limit tests, and `npm run test:scraper` only the scraper tests. GitHub runs both on every push.

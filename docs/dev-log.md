@@ -134,6 +134,26 @@ Running notes of bugs found and features added by the daily dev runs.
 ### Removed: unused event page files (backlog bug 14)
 - `frontend/event.js` and `frontend/event.css` were deleted; nothing loaded them since `event.html` became a redirect on Oct 12. `event.html` stays so old links still work. README updated. Backlog feature 2 (related events on the event page) no longer applies.
 
+## 2026-12-17
+
+### Added: tests for the date code, calendar files and food finder (backlog feature 3)
+- **Why:** most bugs fixed this month were in date reading, calendar files and the food finder, and nothing checked them automatically.
+- **Files:** `tests/frontend.test.mjs`, `tests/middleware.test.mjs`, `backend/tests/test_core.py`, `package.json` (`npm test`), `.github/workflows/tests.yml`, `frontend/script.js` (a test-only hook).
+- **What they check:** website: `parseEventDate` (month-name, slash and ISO dates, nearest year in December and January, "6 - 8 PM", "11 - 1 PM", "9 PM - 1 AM", weekly and ongoing), `localIsoDate`, `safeHttpUrl`, the `.ics` builder (escaping, 75-byte folding, CRLF, UTC times, all-day deadlines), `extractLocation`, `extractFoodItems`, and the rate limit. Scraper: `_nearest_year`, `extract_calendar_date` (including the old year rule), event IDs, duplicate merging, placeholder filtering, Supabase timestamps, the 30-day cleanup, and the food detector. 35 tests in all (15 website and API, 20 scraper).
+- **How they run:** `npm test`, with nothing to install (Node's built-in test runner and Python's `unittest`). `script.js` is loaded in a small fake browser with the clock pinned to Dec 17 2026 (or Jan 5 2027) in New York time; it hands its helpers out only when the test sets `window.__FOOD_RADAR_TEST__`, which browsers never do. The scraper tests swap the scrapers, dotenv and Discord for stand-ins, so they never touch the network, Supabase or a local `.env`. The new Tests workflow runs both on every push and pull request (about 15 seconds of Actions time).
+
+### Fixed: "Team meeting" was tagged Tea and showed under Free food only
+- **Bug (found by the new tests):** `extractFoodItems` matched food words inside other words. "Team" and "Steam" gave a Tea tag, "production" and "produce a film" gave Produce, "Sodality" gave Soda. On the Events page those tags showed on the row, and the "Free food only" switch kept those events.
+- **Files:** `frontend/script.js` (`FOOD_KEYWORDS_MAP`, `extractFoodItems`), `frontend/index.html` (cache version v=10).
+- **Change:** each tag has a whole-word pattern with its plural (pizza/pizzas, cookie/cookies, doughnut/donut, grocery/groceries, barbecue/BBQ). Produce counts only as "fresh produce" or a produce giveaway, distribution, market, stand, pantry or box. Tag names are unchanged.
+- **How I checked:** the unit test above, and jsdom with three events on the Events page: "Team meeting: Steam lab production" had a Tea tag and stayed under Free food only before; now it has no tag and is hidden by the switch, while "Bubble tea and cookies social" keeps Cookies and Tea.
+
+### Fixed: the rate limit could block students on campus Wi-Fi (backlog bug 9)
+- **Bug:** `middleware.js` allowed 60 API requests a minute per IP address. Campus Wi-Fi puts many students behind a few shared addresses, so at lunchtime the site could answer "Too many requests" and show cached or no data.
+- **File:** `middleware.js`.
+- **Change:** the plain event list (`GET /api/events`, no query string), which every page load asks for and the CDN answers from its one-minute copy, now allows 600 a minute per address. Everything else (a `?id=` lookup, or any query string, which skips the CDN copy and goes to Supabase) keeps 60 a minute, counted separately. The 429 answer says `no-store` so the CDN never keeps it.
+- **How I checked:** `tests/middleware.test.mjs`: 600 list requests pass and the 601st gets 429 with Retry-After; another address is counted apart; `?id=` and `?nocache=1` stop at 60 without using up the list's count; POST counts as "other". The first two tests fail on the old file. Counts are still kept per server copy (feature 7), so the real limit is uneven. Not tried on the live site.
+
 ## Backlog (ranked, Dec 11 2026 review)
 
 Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first, then features, each roughly in the order I'd do them. Size: tiny (minutes), small (one run), medium (a run or two), large (several runs).
@@ -147,7 +167,7 @@ Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first
 6. **Done Dec 11.** ~~The scraper can hang and pile up runs.~~ `get_soup` in `backend/scrapers/base_scraper.py` calls `requests.get` with no timeout, and `.github/workflows/scraper.yml` has no `concurrency` group. One stuck site can keep a run going for hours while new runs start every half hour, using Actions minutes and possibly posting the same Discord alert twice. Fix: add a timeout and `concurrency: {group: scraper, cancel-in-progress: false}`. Tiny. (Also, `*/39` in cron runs at :00 and :39, not every 39 minutes.)
 7. **Done Dec 12.** ~~Weekly events ("Every Tuesday") show under every day.~~ In `getFilteredEvents`, events with no start date skip the Today, Tomorrow, This week and picked-date checks, so a Tuesday-only event shows on Wednesday. Fix: match the weekday for "every X" events; keep "Ongoing" ones on every day. Small.
 8. **Done Dec 13.** ~~Time ranges like "6 - 8 PM" start at 8 PM.~~ `parseEventDate` (and `parseEventTimes` in `event.js`) only read times with AM/PM attached, so the first time without one is skipped. Events past midnight ("9 PM - 1 AM") get an end before their start, so they never show as happening now. Small.
-9. **The rate limit may block students on campus Wi-Fi.** `middleware.js` allows 60 API calls a minute per IP address. Campus Wi-Fi puts many students behind a few shared addresses, so at lunchtime the whole campus could share 60 calls a minute and get errors. (The count is also kept per server copy, so it's uneven.) Fix: raise the limit a lot for the cached list request, or rely on feature 1 below. Small.
+9. **Done Dec 17.** ~~The rate limit may block students on campus Wi-Fi.~~ `middleware.js` allows 60 API calls a minute per IP address. Campus Wi-Fi puts many students behind a few shared addresses, so at lunchtime the whole campus could share 60 calls a minute and get errors. (The count is also kept per server copy, so it's uneven.) Fix: raise the limit a lot for the cached list request, or rely on feature 1 below. Small.
 10. **Done Dec 12.** ~~Scraped links go into links unchecked.~~ The drawer (`script.js`, "View original event page") and the event page (`event.js`, `extLink.href`) use the scraped link as is. A `javascript:` link on a source page would run code when clicked. Fix: only allow `http(s)` links. Tiny.
 11. **Done Dec 12.** ~~Deadlines drop out of the nav count at 10 AM on their due day.~~ Slash dates default to 9 to 10 AM, and the nav counts in `renderApp` use the end time, so a deadline due today stops counting at 10 AM while the Deadlines page still lists it. Small (goes with the all-day change in 5).
 12. **Done Dec 11.** ~~Discord alerts can be lost.~~ `backend/utils/notifier.py` posts with no timeout, and an event with an empty date or food keyword sends an empty field, which Discord rejects, so that alert never goes out. Tiny.
@@ -155,12 +175,15 @@ Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first
 
 14. **Done Dec 13.** ~~`frontend/event.js` and `event.css` are dead code.~~ `event.html` only redirects, so nothing loads them, and feature 2 below (related events on the event page) no longer applies. Fix: delete both files. Tiny.
 
-**Next up (Dec 13):** feature 3 (tests for the date code and food detector), then 9 (rate limit on campus Wi-Fi), then features 4 and 6. 3 still waits on the Discord invite link.
+15. **Locations can swallow the words after them.** `extractLocation` reads "University Center: Ballroom for pizza" as the location "University Center: Ballroom for pizza" (the part after the colon takes every word up to 45 characters). Only happens when the source gives no location. Fix: stop at a comma, period or words like "for" and "to". Small.
+16. **A query string makes the event list skip the CDN copy.** `/api/events?anything` is cached as a different URL, so each new query string makes the API page through Supabase again. The rate limit now keeps those at 60 a minute per address; the API could also ignore or reject unknown query strings. Small.
+
+**Next up (Dec 17):** features 4 (Near filter) and 6 (smoother popovers), then 15 and 16. 3 still waits on the Discord invite link. Run `npm test` before every push.
 
 ### Features
 1. **Done Dec 12.** ~~Cache the event list at Vercel's edge.~~ `api/events.js` sends `no-store`, so every visit hits Supabase (several requests once the table passes 1,000 rows). The scraper runs about every half hour, so `s-maxage=60, stale-while-revalidate=300` would make loads faster and cut database calls a lot. Also eases bug 9. Small.
 2. **No longer applies (event page removed Dec 13).** ~~Light API option for related events.~~ The event page downloads the whole list to show 5 related events; a `?related=` option (same category, upcoming, limit 5) would be lighter. Small.
-3. **Tests for the date code.** A small `node --test` file for `parseEventDate`, `localIsoDate` and the `.ics` builders, and a `pytest` file for `extract_calendar_date`, would catch the kinds of bugs fixed this week. Small.
+3. **Done Dec 17.** ~~Tests for the date code.~~ A small `node --test` file for `parseEventDate`, `localIsoDate` and the `.ics` builders, and a `pytest` file for `extract_calendar_date`, would catch the kinds of bugs fixed this week. Small.
 4. **Filter by building or area.** Locations are already pulled out (`extractLocation`); a "Near" chip (Commons, UC, RAC, Library, ITE...) would help people find food close to them. Medium.
 5. **Alerts in the browser without Discord.** Let people opt in to a notification when new free food is posted, using the service worker that already exists. Needs a small server piece to send pushes. Large.
 6. **Smoother popovers.** Popovers and the event drawer replay their slide-in animation on every re-render (each source ticked, each month arrow), because the whole app re-renders with `innerHTML`. Medium.
