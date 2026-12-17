@@ -206,12 +206,47 @@
     return found;
   }
 
+  // Campus places that event text names when the source gives no location. A
+  // place may carry a room after a colon ("Commons: Skylight Room") or a
+  // 3-digit room number ("ITE 104").
+  const LOCATION_PLACES = [
+    'The Commons', 'Commons', 'University Center', 'UC', 'Retriever Activities Center', 'RAC',
+    'AOK Library', 'ITE', 'Fine Arts', 'Engineering', 'Public Policy', 'ILSB', 'Meyerhoff',
+    'Sondheim', 'Sherman', 'Lecture Hall \\d+', 'Skylight Room', 'Fireside Lounge', 'Flat Tuesday',
+  ];
+  const LOCATION_REGEX = new RegExp(
+    `\\b(?:${LOCATION_PLACES.join('|')})(?:\\s*:\\s*[A-Za-z0-9 ]+|\\s+\\d{3}[A-Za-z]?\\b(?!\\s*[ap]\\.?m\\b))?\\b`,
+    'i'
+  );
+  // Words that end a room name taken from free text, so "Commons: Ballroom for
+  // pizza" stops at "for", and "UC: 312 7 PM" stops before the time.
+  const LOCATION_STOP_WORDS = new Set([
+    'for', 'to', 'at', 'on', 'with', 'from', 'and', 'or', 'in', 'by', 'during', 'until', 'till',
+    'after', 'before', 'about', 'starting', 'is', 'are', 'will', 'join', 'free', 'come', 'stop',
+    'am', 'pm', 'noon', 'today', 'tomorrow', 'tonight', 'this', 'next', 'every',
+    'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+  ]);
+
   function extractLocation(text, rawLocation) {
     if (rawLocation && rawLocation.trim()) return rawLocation.trim();
     if (!text) return 'UMBC Campus';
-    const locMatch = text.match(/\b(The Commons(?:\s*:\s*[A-Za-z0-9 ]+)?|Commons(?:\s*:\s*[A-Za-z0-9 ]+)?|University Center(?:\s*:\s*[A-Za-z0-9 ]+)?|UC(?:\s*:\s*[0-9A-Za-z ]+)?|Retriever Activities Center|RAC(?:\s*:\s*[0-9A-Za-z ]+)?|AOK Library(?:\s*:\s*[0-9A-Za-z ]+)?|ITE(?:\s*:\s*[0-9A-Za-z ]+)?|Fine Arts(?:\s*:\s*[0-9A-Za-z ]+)?|Engineering(?:\s*:\s*[0-9A-Za-z ]+)?|Public Policy(?:\s*:\s*[0-9A-Za-z ]+)?|ILSB(?:\s*:\s*[0-9A-Za-z ]+)?|Meyerhoff(?:\s*:\s*[0-9A-Za-z ]+)?|Sondheim(?:\s*:\s*[0-9A-Za-z ]+)?|Sherman(?:\s*:\s*[0-9A-Za-z ]+)?|Lecture Hall \d+|Skylight Room|Fireside Lounge|Flat Tuesday)\b/i);
-    if (locMatch) return locMatch[1].replace(/\s+/g, ' ').trim().slice(0, 45);
-    return 'UMBC Campus';
+    const locMatch = text.match(LOCATION_REGEX);
+    if (!locMatch) return 'UMBC Campus';
+    const found = locMatch[0].replace(/\s+/g, ' ').trim().replace(/^the\b/i, 'The');
+    const colon = found.indexOf(':');
+    if (colon === -1) return found.slice(0, 45);
+    const place = found.slice(0, colon).trim();
+    const words = found.slice(colon + 1).trim().split(' ');
+    const room = [];
+    for (let i = 0; i < words.length && room.length < 4; i++) {
+      const w = words[i];
+      const next = (words[i + 1] || '').toLowerCase();
+      if (LOCATION_STOP_WORDS.has(w.toLowerCase())) break;
+      // A number followed by AM/PM is a time, not a room.
+      if (/^\d{1,2}$/.test(w) && (next === 'am' || next === 'pm')) break;
+      room.push(w);
+    }
+    return (room.length ? `${place}: ${room.join(' ')}` : place).slice(0, 45);
   }
 
   // The string with one regex match cut out (used to drop the date before reading times).
