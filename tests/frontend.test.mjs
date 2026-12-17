@@ -198,10 +198,23 @@ test('extractLocation finds campus buildings', () => {
   const { extractLocation } = loadApp(DEC_17);
   assert.equal(extractLocation('anything', '  Commons 331 '), 'Commons 331');
   assert.equal(extractLocation('Join us in the Skylight Room for pizza'), 'Skylight Room');
-  assert.equal(extractLocation('Talk in ITE 104'), 'ITE');
+  assert.equal(extractLocation('Talk in ITE 104'), 'ITE 104');
   assert.equal(extractLocation('Meet at the RAC'), 'RAC');
   assert.equal(extractLocation('No place here'), 'UMBC Campus');
   assert.equal(extractLocation(''), 'UMBC Campus');
+});
+
+test('extractLocation stops at the words after a room', () => {
+  const { extractLocation } = loadApp(DEC_17);
+  assert.equal(extractLocation('University Center: Ballroom for pizza'), 'University Center: Ballroom');
+  assert.equal(extractLocation('Commons: 331 from 7 PM'), 'Commons: 331');
+  assert.equal(extractLocation('UC: 312 7 PM to 9 PM'), 'UC: 312');
+  assert.equal(extractLocation('In the Commons: Skylight Room and Fireside Lounge'), 'The Commons: Skylight Room');
+  assert.equal(extractLocation('Commons: Main Street Cafe Area Downstairs Lounge'), 'Commons: Main Street Cafe Area');
+  assert.equal(extractLocation('Stop by the RAC, then grab food'), 'RAC');
+  // A time after a building is not a room number.
+  assert.equal(extractLocation('ITE 230pm session'), 'ITE');
+  assert.equal(extractLocation('Engineering 2026 kickoff'), 'Engineering');
 });
 
 test('extractFoodItems names real food words only', () => {
