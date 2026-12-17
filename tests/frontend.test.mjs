@@ -1,0 +1,222 @@
+// Tests for the date, calendar and link helpers in frontend/script.js.
+// Run with `npm test` (or `node --test tests/`). No packages needed.
+//
+// script.js is a browser file wrapped in one function, so it is loaded here in a
+// small fake browser (node:vm) with the clock pinned, and it hands its helpers
+// out through window.__FOOD_RADAR_TEST__.
+
+process.env.TZ = 'America/New_York';
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const SOURCE = readFileSync(new URL('../frontend/script.js', import.meta.url), 'utf8');
+
+function loadApp(nowIso) {
+  const hook = {};
+  const noop = () => {};
+  const store = new Map();
+  const context = {
+    console,
+    URL,
+    URLSearchParams,
+    setInterval: noop,
+    clearInterval: noop,
+    setTimeout: noop,
+    clearTimeout: noop,
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    },
+    document: {
+      documentElement: { dataset: {} },
+      querySelector: () => null,
+      getElementById: () => null,
+      addEventListener: noop,
+    },
+    navigator: {},
+  };
+  context.window = {
+    __FOOD_RADAR_TEST__: hook,
+    location: { search: '', origin: 'https://example.test', pathname: '/' },
+    history: { replaceState: noop },
+    matchMedia: () => ({ matches: false }),
+    addEventListener: noop,
+  };
+  vm.createContext(context);
+  // Pin "now": new Date() and Date.now() inside script.js return this moment.
+  vm.runInContext(`
+    const RealDate = Date;
+    const FIXED = new RealDate(${JSON.stringify(nowIso)}).getTime();
+    globalThis.Date = class extends RealDate {
+      constructor(...args) { if (args.length) super(...args); else super(FIXED); }
+      static now() { return FIXED; }
+    };
+  `, context);
+  vm.runInContext(SOURCE, context, { filename: 'frontend/script.js' });
+  assert.ok(hook.exports, 'script.js did not hand out its helpers');
+  return hook.exports;
+}
+
+// Local wall-clock text, like "2026-12-13 18:00", so failures are easy to read.
+const at = (d) => (d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : null);
+
+const DEC_17 = '2026-12-17T12:00:00-05:00';
+const JAN_5 = '2027-01-05T12:00:00-05:00';
+
+test('parseEventDate: month-name dates, with and without a year', () => {
+  const { parseEventDate } = loadApp(DEC_17);
+  const cases = [
+    ['Jan 20 6 PM', '2027-01-20 18:00', '2027-01-20 19:00', true], // next January, not last
+    ['Nov 20', '2026-11-20 00:00', '2026-11-20 01:00', false],
+    ['Oct 12, 2026 12:00 PM - 1:30 PM', '2026-10-12 12:00', '2026-10-12 13:30', true],
+    ['Sept 5 3pm', '2026-09-05 15:00', '2026-09-05 16:00', true],
+    ['Dec 13 6 - 8 PM', '2026-12-13 18:00', '2026-12-13 20:00', true],
+    ['Dec 18 11 - 1 PM', '2026-12-18 11:00', '2026-12-18 13:00', true],
+    ['Dec 12 9 PM - 1 AM', '2026-12-12 21:00', '2026-12-13 01:00', true],
+    ['Dec 12 - 8 PM', '2026-12-12 20:00', '2026-12-12 21:00', true], // the 12 is the day, not an hour
+    ['Dec 19 7 PM to 9 PM', '2026-12-19 19:00', '2026-12-19 21:00', true],
+    ['Dec 19 doors 7 PM, show 6 PM', '2026-12-19 19:00', '2026-12-19 20:00', true],
+  ];
+  for (const [raw, start, end, timed] of cases) {
+    const p = parseEventDate(raw);
+    assert.equal(at(p.start), start, `${raw} start`);
+    assert.equal(at(p.end), end, `${raw} end`);
+    assert.equal(p.timed, timed, `${raw} timed`);
+    assert.equal(p.kind, 'one_time', `${raw} kind`);
+  }
+});
+
+test('parseEventDate: a year-less December date read in January is last December', () => {
+  const { parseEventDate } = loadApp(JAN_5);
+  assert.equal(at(parseEventDate('Dec 18').start), '2026-12-18 00:00');
+  assert.equal(at(parseEventDate('Feb 2 5 PM').start), '2027-02-02 17:00');
+});
+
+test('parseEventDate: slash and ISO dates', () => {
+  const { parseEventDate } = loadApp(DEC_17);
+  const cases = [
+    ['12/10/2026', '2026-12-10 09:00', '2026-12-10 10:00', false],
+    ['12/10/26', '2026-12-10 09:00', '2026-12-10 10:00', false],
+    ['1/5/99', '1999-01-05 09:00', '1999-01-05 10:00', false],
+    ['12/12/2026 6 PM', '2026-12-12 18:00', '2026-12-12 19:00', true],
+    ['12/12/2026 2:15 PM - 3:45 PM', '2026-12-12 14:15', '2026-12-12 15:45', true],
+    ['2026-12-18', '2026-12-18 09:00', '2026-12-18 10:00', false], // a local day, not UTC midnight
+    ['2026-12-18T18:00:00-05:00', '2026-12-18 18:00', '2026-12-18 19:00', true],
+  ];
+  for (const [raw, start, end, timed] of cases) {
+    const p = parseEventDate(raw);
+    assert.equal(at(p.start), start, `${raw} start`);
+    assert.equal(at(p.end), end, `${raw} end`);
+    assert.equal(p.timed, timed, `${raw} timed`);
+  }
+});
+
+test('parseEventDate: weekly, ongoing and empty dates', () => {
+  const { parseEventDate } = loadApp(DEC_17);
+  const weekly = parseEventDate('Every Monday and Sunday 5 PM');
+  assert.equal(weekly.kind, 'recurring');
+  assert.equal(weekly.start, null);
+  assert.deepEqual([...weekly.weekdays].sort(), [0, 1]);
+  assert.deepEqual([...parseEventDate('Every Thursday 2:15 PM - 2:45 PM').weekdays], [4]);
+  for (const raw of ['Ongoing', 'TBA', 'Check RAC website', '', null, 'sometime soon']) {
+    const p = parseEventDate(raw);
+    assert.equal(p.kind, 'ongoing', String(raw));
+    assert.equal(p.start, null, String(raw));
+  }
+});
+
+test('localIsoDate uses the local calendar day', () => {
+  const { localIsoDate } = loadApp(DEC_17);
+  // 11 PM in New York is already the next day in UTC.
+  assert.equal(localIsoDate(new Date('2026-12-10T23:00:00-05:00')), '2026-12-10');
+  assert.equal(localIsoDate(new Date(2027, 0, 5)), '2027-01-05');
+});
+
+test('safeHttpUrl only lets http(s) links through', () => {
+  const { safeHttpUrl } = loadApp(DEC_17);
+  assert.equal(safeHttpUrl('https://my.umbc.edu/events/1'), 'https://my.umbc.edu/events/1');
+  assert.equal(safeHttpUrl(' http://example.com/a '), 'http://example.com/a');
+  for (const bad of ['javascript:alert(1)', ' JaVaScRiPt:alert(1)', 'data:text/html,<b>x</b>', 'ftp://x', 'not a url', '', null]) {
+    assert.equal(safeHttpUrl(bad), '', String(bad));
+  }
+});
+
+test('event ids from the URL: safe ids and old link ids', () => {
+  const { isSafeId, isLegacyLinkId } = loadApp(DEC_17);
+  assert.ok(isSafeId('ev_0123abcd'));
+  assert.ok(isSafeId('umbc:12345'));
+  assert.ok(!isSafeId('<script>'));
+  assert.ok(isLegacyLinkId('https://my.umbc.edu/events/1'));
+  assert.ok(!isLegacyLinkId('javascript:alert(1)'));
+});
+
+test('icsText escapes the characters calendar apps care about', () => {
+  const { icsText } = loadApp(DEC_17);
+  assert.equal(icsText('a,b;c\\d\ne'), 'a\\,b\\;c\\\\d\\ne');
+  assert.equal(icsText(null), '');
+});
+
+test('icsFold keeps every line within 75 bytes without splitting a character', () => {
+  const { icsFold } = loadApp(DEC_17);
+  const folded = icsFold('DESCRIPTION:' + '🍕 pizza and é '.repeat(20));
+  for (const line of folded.split('\r\n')) {
+    assert.ok(Buffer.byteLength(line, 'utf8') <= 75, `line is ${Buffer.byteLength(line, 'utf8')} bytes`);
+  }
+  assert.equal(folded.replace(/\r\n /g, ''), 'DESCRIPTION:' + '🍕 pizza and é '.repeat(20));
+});
+
+test('buildIcs makes a valid calendar file', () => {
+  const { buildIcs, normalizeEvent } = loadApp(DEC_17);
+  const food = normalizeEvent({
+    id: 'ev_food', category: 'food_event', title: "Pizza, Wings & Dean's List; party",
+    date: 'Dec 18 6 - 8 PM', description: 'Line one\nLine two', link: 'javascript:alert(1)',
+  });
+  const deadline = normalizeEvent({ id: 'ev_dl', category: 'important_date', title: 'Grades due', date: '12/20/2026' });
+  const ics = buildIcs([food, deadline], new Date('2026-12-17T17:00:00Z'));
+
+  assert.ok(ics.startsWith('BEGIN:VCALENDAR\r\n'));
+  assert.ok(ics.endsWith('END:VCALENDAR\r\n'));
+  assert.ok(!/[^\r]\n/.test(ics), 'every line ends in CRLF');
+  assert.ok(ics.includes('PRODID:'));
+  assert.equal(ics.match(/DTSTAMP:20261217T170000Z/g).length, 2);
+  // 6 PM New York is 11 PM UTC, marked with Z.
+  assert.ok(ics.includes('DTSTART:20261218T230000Z'));
+  assert.ok(ics.includes('DTEND:20261219T010000Z'));
+  assert.ok(ics.includes("SUMMARY:Pizza\\, Wings & Dean's List\\; party"));
+  assert.ok(ics.includes('DESCRIPTION:Line one\\nLine two'));
+  assert.ok(!ics.includes('javascript:'), 'unsafe links are left out');
+  // A deadline with no time is an all-day event.
+  assert.ok(ics.includes('DTSTART;VALUE=DATE:20261220'));
+  assert.ok(ics.includes('DTEND;VALUE=DATE:20261221'));
+});
+
+test('extractLocation finds campus buildings', () => {
+  const { extractLocation } = loadApp(DEC_17);
+  assert.equal(extractLocation('anything', '  Commons 331 '), 'Commons 331');
+  assert.equal(extractLocation('Join us in the Skylight Room for pizza'), 'Skylight Room');
+  assert.equal(extractLocation('Talk in ITE 104'), 'ITE');
+  assert.equal(extractLocation('Meet at the RAC'), 'RAC');
+  assert.equal(extractLocation('No place here'), 'UMBC Campus');
+  assert.equal(extractLocation(''), 'UMBC Campus');
+});
+
+test('extractFoodItems names real food words only', () => {
+  const { extractFoodItems } = loadApp(DEC_17);
+  assert.deepEqual([...extractFoodItems('Free pizza and cookies after the talk', '')].sort(), ['Cookies', 'Pizza']);
+  assert.deepEqual([...extractFoodItems('Bubble tea social', '')], ['Tea']);
+  assert.deepEqual([...extractFoodItems('Fresh produce giveaway', '')], ['Produce']);
+  assert.deepEqual([...extractFoodItems('Donuts with the dean', '')], ['Donuts']);
+  // Food words hidden inside other words are not food.
+  for (const text of [
+    'Team meeting in the Steam lab', 'Theatre production auditions', 'Students will produce a short film',
+    'Sodality fall gathering', 'Tacoma alumni call', 'Instead of class, a teaching workshop',
+  ]) {
+    assert.deepEqual([...extractFoodItems(text, '')], [], text);
+  }
+  // With nothing found, the scraper's keyword is used.
+  assert.deepEqual([...extractFoodItems('Come hang out', 'Free food')], ['Free food']);
+});

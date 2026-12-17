@@ -1,0 +1,208 @@
+"""Tests for the scraper's date keys, event IDs, old-event cleanup and food detector.
+
+Run from the repo root with `python -m unittest discover -s backend/tests -t backend`
+(or `npm test`). Only the standard library is needed: the scrapers, dotenv and the
+Discord notifier are swapped for empty stand-ins, so nothing touches the network,
+Supabase or a local .env file.
+"""
+
+import os
+import sys
+import types
+import unittest
+from datetime import datetime, timedelta, timezone
+
+BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BACKEND not in sys.path:
+    sys.path.insert(0, BACKEND)
+
+_SCRAPER_CLASSES = {
+    "athletics_scraper": "AthleticsScraper", "baltimoremag_scraper": "BaltimoreMagScraper",
+    "biology_scraper": "BiologyScraper", "campuslife_scraper": "CampusLifeScraper",
+    "careers_scraper": "CareersScraper", "department_seminar_scraper": "DepartmentSeminarScraper",
+    "dining_scraper": "DiningScraper", "eventbrite_scraper": "EventbriteScraper",
+    "gradschool_scraper": "GradSchoolScraper", "library_scraper": "LibraryScraper",
+    "mathstat_scraper": "MathStatScraper", "meetup_scraper": "MeetupScraper",
+    "myumbc_group_scraper": "MyUMBCGroupScraper", "myumbc_scraper": "MyUMBCScraper",
+    "official_dates_scraper": "OfficialDatesScraper", "patch_scraper": "PatchCalendarScraper",
+    "physics_scraper": "PhysicsScraper", "registrar_scraper": "RegistrarScraper",
+    "sbs_scraper": "SBSScraper", "seb_scraper": "SEBScraper",
+    "studentaffairs_scraper": "StudentAffairsScraper", "tickets_scraper": "TicketsScraper",
+    "umbc_events_scraper": "UMBCEventsScraper",
+}
+
+
+def _load_main():
+    """Import backend/main.py with its outside pieces replaced by stand-ins."""
+    for key in ("SUPABASE_URL", "SUPABASE_KEY", "DISCORD_WEBHOOK_URL"):
+        os.environ.pop(key, None)
+    dotenv = types.ModuleType("dotenv")
+    dotenv.load_dotenv = lambda *a, **k: False
+    sys.modules["dotenv"] = dotenv
+    for mod, cls in _SCRAPER_CLASSES.items():
+        fake = types.ModuleType(f"scrapers.{mod}")
+        setattr(fake, cls, type(cls, (), {"scrape": lambda self: []}))
+        sys.modules[f"scrapers.{mod}"] = fake
+    notifier = types.ModuleType("utils.notifier")
+    notifier.DiscordNotifier = type("DiscordNotifier", (), {
+        "__init__": lambda self, url: None,
+        "notify": lambda self, event: None,
+    })
+    sys.modules["utils.notifier"] = notifier
+    import main  # noqa: E402
+    return main
+
+
+main = _load_main()
+from utils.food_detector import FoodDetector  # noqa: E402
+
+DEC_17 = datetime(2026, 12, 17, 12, 0)
+JAN_5 = datetime(2027, 1, 5, 12, 0)
+
+
+class NearestYearTest(unittest.TestCase):
+    def test_january_seen_in_december_is_next_year(self):
+        self.assertEqual(main._nearest_year(1, 20, DEC_17), 2027)
+
+    def test_december_seen_in_january_is_last_year(self):
+        self.assertEqual(main._nearest_year(12, 18, JAN_5), 2026)
+
+    def test_same_month_stays(self):
+        self.assertEqual(main._nearest_year(12, 1, DEC_17), 2026)
+
+    def test_feb_29_picks_a_leap_year(self):
+        self.assertEqual(main._nearest_year(2, 29, datetime(2027, 3, 1)), 2028)
+
+
+class CalendarDateKeyTest(unittest.TestCase):
+    def check(self, raw, expected, today=DEC_17):
+        self.assertEqual(main.extract_calendar_date(raw, today=today), expected, raw)
+
+    def test_formats_agree(self):
+        for raw in ("October 15, 2026, 11:30 am", "Oct 15 11:30 AM", "10/15/2026", "10/15/26", "2026-10-15"):
+            self.check(raw, "2026-10-15")
+
+    def test_year_less_dates_use_the_nearest_year(self):
+        self.check("Jan 20 6 PM", "2027-01-20")
+        self.check("Jan 20 6 PM", "2027-01-20", today=JAN_5)
+        self.check("Dec 18", "2026-12-18", today=JAN_5)
+
+    def test_slash_dates_keep_their_year(self):
+        self.check("1/20/2027", "2027-01-20")
+        self.check("12/1/2025", "2025-12-01")
+
+    def test_dates_without_a_day(self):
+        self.check("", "no-date")
+        self.check("Ongoing", "ongoing")
+        self.check("Check website for times", "ongoing")
+        self.check("Every Tuesday 5 PM", "everytuesday5pm")
+
+    def test_legacy_rule_used_the_current_year(self):
+        self.assertEqual(main.extract_calendar_date("Jan 20", today=DEC_17, legacy_year=True), "2026-01-20")
+        self.assertEqual(main.extract_calendar_date("1/20/2027", today=DEC_17, legacy_year=True), "2026-01-20")
+
+
+class EventIdTest(unittest.TestCase):
+    def test_same_event_from_two_sites_gets_one_id(self):
+        a = main.get_event_id({"title": "Pizza Night!", "date": "Oct 15 6 PM", "link": "https://my.umbc.edu/events/1"})
+        b = main.get_event_id({"title": "pizza   night", "date": "October 15, 2026 6:00 pm", "link": "https://x.test/2"})
+        self.assertEqual(a, b)
+        self.assertRegex(a, r"^ev_[0-9a-f]{16}$")
+
+    def test_different_days_get_different_ids(self):
+        a = main.get_event_id({"title": "Pizza Night", "date": "Oct 15"})
+        b = main.get_event_id({"title": "Pizza Night", "date": "Oct 16"})
+        self.assertNotEqual(a, b)
+
+    def test_untitled_event_falls_back_to_numeric_id_or_link(self):
+        self.assertEqual(main.get_event_id({"link": "https://my.umbc.edu/events/12345"}), "umbc:12345")
+        self.assertEqual(main.get_event_id({"link": "https://x.test/a"}), "https://x.test/a")
+        self.assertEqual(main.normalize_event_id("https://my3.my.umbc.edu/groups/x/"), "https://my.umbc.edu/groups/x")
+
+
+class DedupeTest(unittest.TestCase):
+    def test_merges_copies_and_keeps_the_best_details(self):
+        events = [
+            {"title": "Pizza Night", "date": "Oct 15", "link": "https://my3.my.umbc.edu/events/7",
+             "description": "short", "category": "campus_event"},
+            {"title": "Pizza Night", "date": "Oct 15 6 PM", "link": "https://my.umbc.edu/events/7",
+             "description": "a much longer description", "category": "food_event", "food_keyword": "pizza"},
+        ]
+        merged = main._dedupe_events(events)
+        self.assertEqual(len(merged), 1)
+        ev = merged[0]
+        self.assertEqual(ev["category"], "food_event")
+        self.assertEqual(ev["food_keyword"], "pizza")
+        self.assertEqual(ev["description"], "a much longer description")
+        self.assertEqual(ev["link"], "https://my.umbc.edu/events/7")
+        self.assertEqual(ev["date"], "Oct 15 6 PM")
+
+
+class ValidEventTest(unittest.TestCase):
+    def test_placeholders_are_rejected(self):
+        self.assertFalse(main._is_valid_event({"id": "x", "title": "View more"}))
+        self.assertFalse(main._is_valid_event({"id": "x", "title": "Fri, Dec 12"}))
+        self.assertFalse(main._is_valid_event({"title": "Real event title"}))
+        self.assertTrue(main._is_valid_event({"id": "x", "title": "Pizza with the Provost"}))
+
+
+class TimestampTest(unittest.TestCase):
+    def test_supabase_formats(self):
+        expected = datetime(2026, 12, 13, 14, 0, 0, 123000, tzinfo=timezone.utc)
+        self.assertEqual(main._parse_timestamp("2026-12-13T14:00:00.123Z"), expected)
+        self.assertEqual(main._parse_timestamp("2026-12-13T14:00:00.1230000+00:00"), expected)
+        self.assertEqual(main._parse_timestamp("2026-12-13T14:00:00"), datetime(2026, 12, 13, 14, tzinfo=timezone.utc))
+        self.assertIsNone(main._parse_timestamp(""))
+        self.assertIsNone(main._parse_timestamp("not a time"))
+
+
+class OldEventCleanupTest(unittest.TestCase):
+    def test_only_old_rows_no_source_listed_are_deleted(self):
+        run_started = datetime(2026, 12, 13, 15, 0, tzinfo=timezone.utc)
+        before_run = "2026-12-12T10:00:00Z"
+        rows = [
+            {"id": "oct1", "date": "Oct 1 6 PM", "updated_at": before_run},
+            {"id": "nov12", "date": "11/12/2026", "updated_at": before_run},  # 31 days before Dec 13
+            {"id": "nov13", "date": "11/13/2026", "updated_at": before_run},  # 30 days: kept
+            {"id": "dec1", "date": "Dec 1", "updated_at": before_run},
+            {"id": "jan20", "date": "Jan 20 6 PM", "updated_at": before_run},
+            {"id": "weekly", "date": "Every Tuesday 5 PM", "updated_at": before_run},
+            {"id": "ongoing", "date": "Ongoing", "updated_at": before_run},
+            {"id": "blank", "date": "", "updated_at": before_run},
+            {"id": "relisted", "date": "Oct 1", "updated_at": "2026-12-13T15:01:00Z"},
+            {"id": "", "date": "Oct 1"},
+        ]
+        old = main._old_event_ids(rows, run_started, today=datetime(2026, 12, 13, 10, 0))
+        self.assertEqual(sorted(old), ["nov12", "oct1"])
+
+
+class FoodDetectorTest(unittest.TestCase):
+    detector = FoodDetector()
+
+    def test_real_food_posts(self):
+        for text in (
+            "Free pizza in the Commons", "Food will be provided", "Join us for lunch!",
+            "Cookies and cocoa study break", "Pizzas for the first 50 people", "Refreshments served",
+            "Free Food Friday", "Drinks will be served after the talk",
+        ):
+            self.assertTrue(self.detector.contains_food(text), text)
+
+    def test_not_food(self):
+        for text in (
+            "Transportation provided", "Laptops provided for all students", "Meal plan change deadline",
+            "Meal swipe drive", "Tacoma alumni call", "Sodality meeting", "Pizza available for purchase",
+            "Bring your own lunch", "", None,
+        ):
+            self.assertFalse(self.detector.contains_food(text), text)
+
+    def test_buyer_does_not_hide_a_real_food_post(self):
+        self.assertTrue(self.detector.contains_food("Meet the buyers: free pizza"))
+
+    def test_matched_item_is_a_short_label(self):
+        self.assertEqual(self.detector.get_matched_item("Food will be provided"), "Food")
+        self.assertEqual(self.detector.get_matched_item("Free pizza tonight"), "pizza")
+        self.assertEqual(self.detector.get_matched_item("Nothing to eat"), "")
+
+
+if __name__ == "__main__":
+    unittest.main()
