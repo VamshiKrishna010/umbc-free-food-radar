@@ -84,10 +84,7 @@ class UMBCEventsScraper(BaseScraper):
                 desc_text = BeautifulSoup(raw_desc, "html.parser").get_text(separator=" ", strip=True)
                 desc_text = html.unescape(desc_text).replace("\ufffd", "—").strip()
 
-                if venue_name and venue_name not in desc_text:
-                    full_desc = f"{venue_name} — {desc_text}" if desc_text else venue_name
-                else:
-                    full_desc = desc_text
+                full_desc = self.with_location(venue_name, desc_text)
 
                 event = {
                     "title": clean_title[:200],

@@ -3,7 +3,64 @@ from typing import List, Dict
 from bs4 import BeautifulSoup
 from .base_scraper import BaseScraper
 
+DATE_RE = re.compile(
+    r'\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,|\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b'
+    r'|\b(Today|Tomorrow)\b'
+)
+PRICE_RE = re.compile(r'^(Free|From\s+[$\u00a3\u20ac]\s*[\d.,]+|[$\u00a3\u20ac]\s*[\d.,]+)', re.I)
+# Badges and counters on a card that are neither the date nor the venue.
+NOT_VENUE_RE = re.compile(
+    r'^(Sales end soon|Almost full|Going fast|Sold out|Just added|Promoted|Selling quickly|'
+    r'Save this event|Share this event|Check ticket price|Online event|\d[\d,.]*k?\s+followers?)',
+    re.I,
+)
+
+
 class EventbriteScraper(BaseScraper):
+    @staticmethod
+    def read_card(card, title: str):
+        """Date, venue and price from one search-result card.
+
+        A card lists, as <p> lines: the date, then the venue (for example
+        "Stem & Vine" or "UMBC"), then the price ("Free" or "From $85.00"),
+        with badges like "Almost full" mixed in. Returns ("TBA", "", "") parts
+        it can't find.
+        """
+        date_text, venue, price = "TBA", "", ""
+        if card is None:
+            return date_text, venue, price
+        lines = [p.get_text(" ", strip=True) for p in card.find_all("p")]
+        lines = [" ".join(t.split()) for t in lines if t and t.strip()]
+        seen_date = False
+        for text in lines:
+            if text == title or NOT_VENUE_RE.match(text):
+                continue
+            if PRICE_RE.match(text):
+                price = price or text
+                continue
+            if not seen_date and DATE_RE.search(text) and re.search(r'\d', text):
+                date_text, seen_date = text, True
+                continue
+            if seen_date and not venue and len(text) <= 120:
+                venue = text
+        if venue.lower() == "online event":
+            venue = "Online"
+        return date_text, venue, price
+
+    @staticmethod
+    def describe(title: str, price: str) -> str:
+        """The title, plus the price when the card shows one.
+
+        "Tickets from $85.00" keeps paid dinners out of Free food (the food
+        detector skips "tickets from $").
+        """
+        if not price:
+            return title
+        if price.lower().startswith("free"):
+            return f"{title}. Free"
+        amount = re.sub(r'^From\s+', '', price, flags=re.I)
+        return f"{title}. Tickets from {amount}"
+
     def __init__(self):
         super().__init__("https://www.eventbrite.com/d/md--baltimore/umbc/")
 
@@ -33,16 +90,9 @@ class EventbriteScraper(BaseScraper):
                 
             seen_links.add(href)
             
-            # Find date text
-            date_text = "TBA"
             card = a.find_parent("section") or a.find_parent("div", class_=re.compile(r"event-card", re.I))
-            if card:
-                for p in card.find_all("p"):
-                    text = p.get_text(strip=True)
-                    if re.search(r'(Mon|Tue|Wed|Thu|Fri|Sat|Sun),', text) or re.search(r'\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b', text):
-                        date_text = text
-                        break
-            
+            date_text, venue, price = self.read_card(card, title)
+
             clean_link = href.split("?")[0]
             if not clean_link.startswith("http"):
                 clean_link = "https://www.eventbrite.com" + clean_link
@@ -51,7 +101,7 @@ class EventbriteScraper(BaseScraper):
                 "title": title[:100],
                 "link": clean_link,
                 "date": date_text[:50],
-                "description": title,
+                "description": self.with_location(venue, self.describe(title, price)),
                 "source": "Eventbrite",
             })
             

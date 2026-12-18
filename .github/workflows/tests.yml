@@ -1,7 +1,7 @@
 name: Tests
 
 # Runs the date, calendar and food-detector tests on every push and pull request.
-# Uses the Node and Python that come with the runner, so nothing is installed.
+# Uses the runner's Node; Python gets BeautifulSoup and requests for the scraper tests.
 on:
   push:
   pull_request:
@@ -22,5 +22,14 @@ jobs:
       - name: Website and API tests
         run: node --test tests/frontend.test.mjs tests/middleware.test.mjs
 
+      - name: Set up Python
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38  # v5.4.0
+        with:
+          python-version: '3.14'
+
+      # Only what the scraper tests import (not Playwright or Supabase).
+      - name: Install BeautifulSoup and requests
+        run: python -m pip install beautifulsoup4 requests
+
       - name: Scraper tests (backend)
-        run: python3 -m unittest discover -s backend/tests -v
+        run: python -m unittest discover -s backend/tests -v

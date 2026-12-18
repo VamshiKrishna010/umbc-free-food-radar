@@ -125,6 +125,21 @@ class BaseScraper(ABC):
             print(f"  [AUTH] Login failed, falling back to unauthenticated: {e}")
             return self.get_soup_js(url, wait_selector, timeout)
 
+    @staticmethod
+    def with_location(location: str, description: str) -> str:
+        """Put the place in front of the description as "Location: <place> — ".
+
+        The website reads that line as the event's location (the table has no
+        location column), and shows the rest as the description.
+        """
+        location = " ".join((location or "").split())
+        description = (description or "").strip()
+        if not location:
+            return description
+        if description:
+            return f"Location: {location} — {description}"
+        return f"Location: {location}"
+
     def scrape_localist_detail(self, link: str, fallback_title: str = "", source: str = "") -> Dict:
         """Fetch a UMBC Localist event detail page and extract date/time/location/description.
 
@@ -163,10 +178,7 @@ class BaseScraper(ABC):
             if info:
                 description = info.get_text(separator=" ", strip=True)[:500]
 
-        if location and description:
-            description = f"{location} — {description}"
-        elif location:
-            description = location
+        description = self.with_location(location, description)
 
         result["date"] = date_text or "TBA"
         result["description"] = description
