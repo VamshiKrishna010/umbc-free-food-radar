@@ -18,7 +18,9 @@ class FoodDetector:
 
     UNLIKELY_KEYWORDS = [
         r'bring\s+your\s+own', r'available\s+for\s+purchase', r'buy',
-        r'ticket\s+required', r'sold\s+out'
+        r'ticket\s+required', r'sold\s+out',
+        # Paid events from ticket sites ("Tickets from $85.00", Eventbrite)
+        r'tickets?\s+from\s+[$\u00a3\u20ac]?\s*\d+',
     ]
 
     def __init__(self):
