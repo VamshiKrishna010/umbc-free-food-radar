@@ -200,8 +200,8 @@ test('extractLocation finds campus buildings', () => {
   assert.equal(extractLocation('Join us in the Skylight Room for pizza'), 'Skylight Room');
   assert.equal(extractLocation('Talk in ITE 104'), 'ITE 104');
   assert.equal(extractLocation('Meet at the RAC'), 'RAC');
-  assert.equal(extractLocation('No place here'), 'UMBC Campus');
-  assert.equal(extractLocation(''), 'UMBC Campus');
+  assert.equal(extractLocation('No place here'), 'Location not listed');
+  assert.equal(extractLocation(''), 'Location not listed');
 });
 
 test('extractLocation stops at the words after a room', () => {
@@ -234,11 +234,43 @@ test('areaOf groups locations by building for the Near filter', () => {
     ['Lecture Hall 5', 'Lecture halls'], ['Patapsco Hall', 'Residence halls'],
     ['Zoom', 'Online'], ['Online (Webex)', 'Online'], ['Commons 331 or Zoom', 'The Commons'],
     ['Baltimore Inner Harbor', 'Somewhere else'], ['Cafe on campus', 'Somewhere else'],
-    ['UMBC Campus', 'Not listed'], ['', 'Not listed'], ['TBA', 'Not listed'],
+    ['UMBC Campus', 'Not listed'], ['Location not listed', 'Not listed'], ['', 'Not listed'], ['TBA', 'Not listed'],
+    ['Stem & Vine', 'Somewhere else'],
   ];
   for (const [loc, area] of cases) assert.equal(areaOf(loc), area, loc);
   // "uc" and "rac" inside ordinary words are not the buildings.
   assert.equal(areaOf('Educators lounge, Rachel Carson room'), 'Somewhere else');
+});
+
+test('a "Location:" line from the scraper is the place, and is cut from the description', () => {
+  const { extractLocation, stripLocationPrefix, normalizeEvent } = loadApp(DEC_17);
+  assert.equal(extractLocation('Location: Stem & Vine \u2014 Feast of the Seven Fishes. Tickets from $85.00'), 'Stem & Vine');
+  assert.equal(extractLocation('Location: Fine Arts Recital Hall'), 'Fine Arts Recital Hall');
+  assert.equal(extractLocation('Location: Commons - 331 \u2014 Free pizza'), 'Commons - 331');
+  // Without the line, the old building search still works.
+  assert.equal(extractLocation('Free pizza in the Skylight Room'), 'Skylight Room');
+  assert.equal(stripLocationPrefix('Location: Stem & Vine \u2014 Feast. Tickets from $85.00'), 'Feast. Tickets from $85.00');
+  assert.equal(stripLocationPrefix('Location: Fine Arts Recital Hall'), '');
+  assert.equal(stripLocationPrefix('No line here'), 'No line here');
+
+  const paid = normalizeEvent({ id: 'a', title: 'Feast', description: 'Location: Stem & Vine \u2014 Feast. Tickets from $85.00', source: 'Eventbrite' });
+  assert.equal(paid.location, 'Stem & Vine');
+  assert.equal(paid.location_known, true);
+  assert.equal(paid.area, 'Somewhere else');
+  assert.equal(paid.description, 'Feast. Tickets from $85.00');
+
+  const unknown = normalizeEvent({ id: 'b', title: 'Feast of the Seven Fishes Pairing Dinner', description: 'Feast of the Seven Fishes Pairing Dinner', source: 'Eventbrite' });
+  assert.equal(unknown.location, 'Location not listed');
+  assert.equal(unknown.location_known, false);
+  assert.equal(unknown.area, 'Not listed');
+});
+
+test('calendar files leave out a location the source never gave', () => {
+  const { normalizeEvent, buildIcs } = loadApp(DEC_17);
+  const unknown = normalizeEvent({ id: 'b', title: 'Dinner', description: 'Dinner', date: 'December 18, 2026 7 PM - 8 PM' });
+  assert.ok(!buildIcs([unknown]).includes('LOCATION:'));
+  const known = normalizeEvent({ id: 'c', title: 'Dinner', description: 'Location: The Commons 331', date: 'December 18, 2026 7 PM - 8 PM' });
+  assert.ok(buildIcs([known]).includes('LOCATION:The Commons 331'));
 });
 
 test('extractFoodItems names real food words only', () => {

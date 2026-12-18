@@ -229,11 +229,28 @@
     'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
   ]);
 
+  // Shown when neither the source nor the description says where an event is.
+  // (It used to say "UMBC Campus", which looked like a real place, even for
+  // Eventbrite and Meetup events off campus.)
+  const LOCATION_UNKNOWN = 'Location not listed';
+
+  // The scraper starts a description with "Location: <place> — " when the
+  // source names a place (Localist venues, Eventbrite venues).
+  const LOCATION_PREFIX = /^\s*Location:\s*([^\n]+?)\s*(?:\s[\u2014\u2013]\s+|\n|$)/;
+
+  // The description without that "Location: <place> — " line, for showing.
+  function stripLocationPrefix(text) {
+    const m = (text || '').match(LOCATION_PREFIX);
+    return m ? text.slice(m[0].length).trim() : (text || '');
+  }
+
   function extractLocation(text, rawLocation) {
     if (rawLocation && rawLocation.trim()) return rawLocation.trim();
-    if (!text) return 'UMBC Campus';
+    if (!text) return LOCATION_UNKNOWN;
+    const named = text.match(LOCATION_PREFIX);
+    if (named && named[1].trim()) return named[1].trim().slice(0, 80);
     const locMatch = text.match(LOCATION_REGEX);
-    if (!locMatch) return 'UMBC Campus';
+    if (!locMatch) return LOCATION_UNKNOWN;
     const found = locMatch[0].replace(/\s+/g, ' ').trim().replace(/^the\b/i, 'The');
     const colon = found.indexOf(':');
     if (colon === -1) return found.slice(0, 45);
@@ -281,7 +298,7 @@
 
   function areaOf(location) {
     const loc = (location || '').trim();
-    if (!loc || /^(umbc( campus)?|tba|tbd|campus)$/i.test(loc)) return AREA_NONE;
+    if (!loc || loc === LOCATION_UNKNOWN || /^(umbc( campus)?|tba|tbd|campus)$/i.test(loc)) return AREA_NONE;
     for (const [label, pattern] of AREA_RULES) {
       if (pattern.test(loc)) return label;
     }
@@ -434,9 +451,10 @@
       category: item.category || 'campus_event',
       source: item.source || 'UMBC Campus',
       title: item.title || 'Untitled Event',
-      description: item.description || '',
+      description: stripLocationPrefix(item.description || ''),
       link: item.link || DEFAULT_EVENT_LINK,
       location: location,
+      location_known: location !== LOCATION_UNKNOWN,
       area: areaOf(location),
       food_keyword: item.food_keyword || (foodItems.length ? foodItems[0] : ''),
       food_items: foodItems,
@@ -509,8 +527,10 @@
         if (ev.category === 'food_event') existing.category = 'food_event';
 
         // Prefer specific location
-        if ((!existing.location || existing.location === 'UMBC Campus') && ev.location && ev.location !== 'UMBC Campus') {
+        if (!existing.location_known && ev.location_known) {
           existing.location = ev.location;
+          existing.location_known = true;
+          existing.area = ev.area;
         }
 
         // Prefer richer description
@@ -743,7 +763,7 @@
       lines.push(`DTSTART:${icsUtc(start)}`, `DTEND:${icsUtc(end > start ? end : new Date(start.getTime() + HOUR))}`);
     }
     lines.push(`SUMMARY:${icsText(ev.title || 'Event')}`);
-    if (ev.location) lines.push(`LOCATION:${icsText(ev.location)}`);
+    if (ev.location && ev.location_known !== false) lines.push(`LOCATION:${icsText(ev.location)}`);
     if (desc) lines.push(`DESCRIPTION:${icsText(desc)}`);
     lines.push('END:VEVENT');
     return lines;
@@ -774,7 +794,7 @@
     const title = encodeURIComponent(ev.title || 'Event');
     const link = safeHttpUrl(ev.link);
     const desc = encodeURIComponent(`${ev.description || ''}${link ? `\n\nLink: ${link}` : ''}`);
-    const loc = encodeURIComponent(ev.location || 'UMBC');
+    const loc = encodeURIComponent(ev.location_known ? ev.location : '');
     const start = ev.start || new Date();
     const end = ev.end || new Date(start.getTime() + HOUR);
     const fmt = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '').slice(0, 15) + 'Z';
@@ -1386,9 +1406,13 @@
     ).slice(0, 3);
 
     const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    // Campus buildings get ", UMBC" so the map finds the right one; a place
+    // off campus (an Eventbrite venue) is searched as it is.
+    const onCampus = ev.area && ev.area !== AREA_OTHER && ev.area !== AREA_NONE && ev.area !== 'Online';
+    const mapsQuery = encodeURIComponent(onCampus ? `${ev.location}, UMBC` : ev.location);
     const mapsLink = isIOS
-      ? `https://maps.apple.com/?q=${encodeURIComponent(ev.location + ', UMBC')}`
-      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ev.location + ', UMBC')}`;
+      ? `https://maps.apple.com/?q=${mapsQuery}`
+      : `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`;
     const mapsLabel = isIOS ? 'Open in Apple Maps &rarr;' : 'Open in Google Maps &rarr;';
 
     return `
@@ -1426,7 +1450,12 @@
               ${icon('clock')}
               <div><dt>When</dt><dd>${whenText}</dd></div>
             </div>
-            ${ev.location ? `
+            ${ev.location && !ev.location_known ? `
+              <div class="fact">
+                ${icon('pin')}
+                <div><dt>Where</dt><dd>The source doesn't say. Check the original event page.</dd></div>
+              </div>
+            ` : ev.location ? `
               <div class="fact">
                 ${icon('pin')}
                 <div>
@@ -1794,7 +1823,7 @@
   if (window.__FOOD_RADAR_TEST__) {
     window.__FOOD_RADAR_TEST__.exports = {
       parseEventDate, readTimes, localIsoDate, safeHttpUrl, isSafeId, isLegacyLinkId,
-      icsText, icsFold, buildIcs, extractFoodItems, extractLocation, areaOf, normalizeEvent,
+      icsText, icsFold, buildIcs, extractFoodItems, extractLocation, areaOf, normalizeEvent, stripLocationPrefix,
     };
   }
 
