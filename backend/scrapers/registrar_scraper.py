@@ -2,26 +2,64 @@
 from scrapers.base_scraper import BaseScraper
 from typing import List, Dict
 import re
+from urllib.parse import urljoin, urlparse
 
 
 class RegistrarScraper(BaseScraper):
     """Scraper for UMBC Registrar academic calendars (registrar.umbc.edu)."""
     
+    # The Registrar links each term's calendar from one index page, and the links change
+    # every term (Fall 2026 moved to a PDF and its old page now 404s; Winter 2027 was new).
+    # So read the links from the index, and only fall back to this list if it can't be read.
+    INDEX_URL = "https://registrar.umbc.edu/academic-calendar"
     CALENDAR_URLS = [
-        "https://registrar.umbc.edu/spring-undergraduate-academic-calendar",
-        "https://registrar.umbc.edu/summer-academic-calendar",
-        "https://registrar.umbc.edu/fall-undergraduate-academic-calendar/",
+        "https://registrar.umbc.edu/winter-academic-calendar/",
+        "https://registrar.umbc.edu/spring-undergraduate-academic-calendar/",
+        "https://registrar.umbc.edu/summer-academic-calendar/",
     ]
-    
+
     def __init__(self):
-        super().__init__(self.CALENDAR_URLS[0])
-    
+        super().__init__(self.INDEX_URL)
+
+    @staticmethod
+    def calendar_links(soup) -> List[str]:
+        """Term calendar pages linked from the index, in page order.
+
+        Keeps registrar.umbc.edu pages named "...-academic-calendar" (undergraduate or
+        all students). Leaves out graduate-only calendars, whose deadlines differ and would
+        show next to the undergraduate ones with the same names, the multi-year "future"
+        page, and PDFs, which this scraper can't read.
+        """
+        links: List[str] = []
+        for a in soup.find_all("a", href=True):
+            href = urljoin("https://registrar.umbc.edu/", a["href"].strip())
+            parts = urlparse(href)
+            if parts.scheme != "https" or parts.netloc != "registrar.umbc.edu":
+                continue
+            slug = parts.path.strip("/").lower()
+            if "/" in slug or not slug.endswith("-academic-calendar"):
+                continue
+            if slug.startswith("future") or ("graduate" in slug and "undergraduate" not in slug):
+                continue
+            url = f"https://registrar.umbc.edu/{slug}/"
+            if url not in links:
+                links.append(url)
+        return links
+
     def scrape(self) -> List[Dict]:
         """Scrape important dates from all registrar calendar pages."""
         all_dates = []
         seen = set()
-        
-        for url in self.CALENDAR_URLS:
+
+        urls: List[str] = []
+        try:
+            urls = self.calendar_links(self.get_soup(self.INDEX_URL))
+        except Exception as e:
+            print(f"  [Registrar] couldn't read the calendar index ({e}); using the saved list")
+        if not urls:
+            urls = list(self.CALENDAR_URLS)
+
+        for url in urls:
             try:
                 soup = self.get_soup(url)
                 events = self._parse_calendar_page(soup, url)
@@ -32,9 +70,9 @@ class RegistrarScraper(BaseScraper):
                         all_dates.append(event)
             except Exception as e:
                 print(f"Error scraping registrar ({url}): {e}")
-        
+
         return all_dates
-    
+
     def _parse_calendar_page(self, soup, base_url: str) -> List[Dict]:
         """Parse a registrar calendar page - extracts table rows with Date, Event, Details."""
         events = []
