@@ -329,6 +329,8 @@ button { font: inherit; color: inherit; }
 .page-intro p { margin: 8px 0 0; color: var(--ink-2); max-width: 60ch; }
 
 /* ---------------- Drawer (desktop) / sheet (mobile) ---------------- */
+/* Set by settleRender: a panel that was already open before a re-render doesn't slide in again. */
+.settled { animation: none !important; }
 .scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 50; backdrop-filter: blur(2px); animation: fadeIn .15s ease; }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 .drawer {

@@ -1533,6 +1533,52 @@
   }
 
   // --- Main View Renderer ---
+  // The app re-renders by replacing #app's HTML, which used to replay the slide-in of an
+  // open popover or drawer on every tick or arrow tap, and threw away scroll spots: the
+  // phone toolbar jumped back to its first chip, so a tapped Near or Sources chip slid
+  // out of view. Remember what was open and where things were scrolled, and put it back
+  // when the same thing is still on screen after the render.
+  const KEEP_SCROLL = [
+    { sel: '.toolbar .wrap', key: 'view' },
+    { sel: '.now-cards', key: 'view' },
+    { sel: '.popover', key: 'popover' },
+    { sel: '.drawer-body', key: 'drawer' },
+  ];
+  let lastRendered = { view: null, popover: null, drawer: null };
+
+  function openPopoverName() {
+    if (showDatePopover) return 'date';
+    if (showSourcesPopover) return 'sources';
+    if (showAreaPopover) return 'area';
+    return null;
+  }
+
+  function captureScroll(root) {
+    const spots = {};
+    KEEP_SCROLL.forEach(({ sel }) => {
+      const el = root.querySelector(sel);
+      if (el) spots[sel] = { left: el.scrollLeft, top: el.scrollTop };
+    });
+    return spots;
+  }
+
+  function settleRender(root, prev, next, spots) {
+    const same = (key) => next[key] != null && next[key] === prev[key];
+    if (same('popover')) {
+      root.querySelectorAll('.popover, .popover-scrim').forEach((el) => el.classList.add('settled'));
+    }
+    if (same('drawer')) {
+      root.querySelectorAll('.drawer, .scrim').forEach((el) => el.classList.add('settled'));
+    }
+    KEEP_SCROLL.forEach(({ sel, key }) => {
+      const spot = spots[sel];
+      const el = root.querySelector(sel);
+      if (!spot || !el || !same(key)) return;
+      el.scrollLeft = spot.left;
+      el.scrollTop = spot.top;
+    });
+  }
+
   function renderApp() {
     const appEl = document.getElementById('app');
     const filtered = getFilteredEvents();
@@ -1601,7 +1647,11 @@
       `;
     }
 
+    const spots = captureScroll(appEl);
+    const rendered = { view: activeView, popover: openPopoverName(), drawer: openedEvent ? openedEvent.id : null };
     appEl.innerHTML = contentHtml + renderDrawer(openedEvent);
+    settleRender(appEl, lastRendered, rendered, spots);
+    lastRendered = rendered;
     if (openedEvent) {
       document.body.style.overflow = 'hidden';
       attachDrawerGestures();
