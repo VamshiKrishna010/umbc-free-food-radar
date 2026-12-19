@@ -204,5 +204,23 @@ class FoodDetectorTest(unittest.TestCase):
         self.assertEqual(self.detector.get_matched_item("Nothing to eat"), "")
 
 
+class SourceSummaryTest(unittest.TestCase):
+    def test_counts(self):
+        events = [
+            {"description": "Location: Stem & Vine — Tickets from $85.00"},
+            {"description": "Location: The Commons — Free"},
+            {"description": "Pizza night"},
+            {"description": None},
+        ]
+        self.assertEqual(main.source_summary("Eventbrite (UMBC)", events),
+                         "[Eventbrite (UMBC)] 4 events, 2 with a place, 1 paid")
+        self.assertEqual(main.source_summary("Meetup (UMBC)", [{"description": "x"}]),
+                         "[Meetup (UMBC)] 1 event, 0 with a place")
+        self.assertEqual(main.source_summary("Registrar", [{}, {}], places=False), "[Registrar] 2 events")
+
+    def test_empty_source_is_flagged(self):
+        self.assertIn("0 events", main.source_summary("UMBC Events", []))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,12 @@ class BaseScraper(ABC):
     # whole scraper run until GitHub Actions kills it hours later.
     REQUEST_TIMEOUT = (10, 30)
 
+    @staticmethod
+    def is_not_found(error: Exception) -> bool:
+        """True for a 404 from get_soup. A list's page 2+ answering 404 just means it ended."""
+        response = getattr(error, "response", None)
+        return isinstance(error, requests.HTTPError) and getattr(response, "status_code", None) == 404
+
     def get_soup(self, url: str) -> BeautifulSoup:
         """Fetches a page and returns a BeautifulSoup object."""
         response = requests.get(url, headers=self.headers, timeout=self.REQUEST_TIMEOUT)

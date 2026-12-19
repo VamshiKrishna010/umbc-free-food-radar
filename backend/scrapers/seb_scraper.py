@@ -34,6 +34,8 @@ class SEBScraper(BaseScraper):
                         all_events.append(ev)
                 page += 1
             except Exception as e:
+                if page > 1 and self.is_not_found(e):
+                    break  # past the last page
                 print(f"Error scraping SEB page {page}: {e}")
                 break
         return all_events
