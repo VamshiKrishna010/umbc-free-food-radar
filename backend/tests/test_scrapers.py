@@ -89,3 +89,117 @@ class EventbriteCardTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+INDEX_HTML = """
+<nav><a href="https://registrar.umbc.edu/">Welcome</a>
+<a href="https://registrar.umbc.edu/calendars/final-exams/">Final Exams</a></nav>
+<main>
+<a href="https://registrar.umbc.edu/wp-content/uploads/sites/31/2026/06/Fall-26-UGRD-Academic-Calendar.pdf">Fall 2026 Undergraduate</a>
+<a href="https://registrar.umbc.edu/wp-content/uploads/sites/31/2026/06/Fall-26-GRAD-Academic-Calendar.pdf">Fall 2026 Graduate</a>
+<a href="https://registrar.umbc.edu/winter-academic-calendar/">Winter 2027</a>
+<a href="https://registrar.umbc.edu/spring-undergraduate-academic-calendar/">Spring 2027 Undergraduate</a>
+<a href="https://registrar.umbc.edu/spring-graduate-academic-calendar/">Spring 2027 Graduate</a>
+<a href="/summer-academic-calendar">Summer 2027</a>
+<a href="https://registrar.umbc.edu/future-academic-calendars/">Future</a>
+<a href="https://registrar.umbc.edu/?p=1393">Archived</a>
+<a href="https://registrar.umbc.edu/winter-academic-calendar/#dates">Winter again</a>
+<a href="https://evil.example/winter-academic-calendar/">Look-alike</a>
+<a href="https://registrar.umbc.edu/academic-calendar">This page</a>
+</main>
+"""
+
+WINTER_HTML = """
+<table>
+<tr><th>Date</th><th>Event</th><th>Details</th></tr>
+<tr><td>12/16/2026</td><td>Visiting Student Application Deadline</td><td>Last day for visiting students to apply</td></tr>
+<tr><td>01/04/2027</td><td>Classes Begin</td><td>First day of winter session classes</td></tr>
+</table>
+"""
+
+
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class RegistrarCalendarTest(unittest.TestCase):
+    def setUp(self):
+        from bs4 import BeautifulSoup
+        self.soup = BeautifulSoup
+        self.Registrar = _load_real("registrar_scraper").RegistrarScraper
+
+    def test_links_from_index(self):
+        links = self.Registrar.calendar_links(self.soup(INDEX_HTML, "html.parser"))
+        self.assertEqual(links, [
+            "https://registrar.umbc.edu/winter-academic-calendar/",
+            "https://registrar.umbc.edu/spring-undergraduate-academic-calendar/",
+            "https://registrar.umbc.edu/summer-academic-calendar/",
+        ])
+
+    def test_reads_found_pages(self):
+        pages = {
+            self.Registrar.INDEX_URL: INDEX_HTML,
+            "https://registrar.umbc.edu/winter-academic-calendar/": WINTER_HTML,
+        }
+        asked = []
+
+        def fake_get_soup(url):
+            asked.append(url)
+            if url not in pages:
+                raise RuntimeError("404 Client Error")
+            return self.soup(pages[url], "html.parser")
+
+        r = self.Registrar()
+        r.get_soup = fake_get_soup
+        dates = r.scrape()
+        self.assertEqual([d["title"] for d in dates], ["Visiting Student Application Deadline", "Classes Begin"])
+        self.assertEqual(dates[1]["date"], "01/04/2027")
+        self.assertEqual(dates[1]["link"], "https://registrar.umbc.edu/winter-academic-calendar/")
+        self.assertNotIn("https://registrar.umbc.edu/fall-undergraduate-academic-calendar/", asked)
+
+    def test_falls_back_when_index_fails(self):
+        asked = []
+
+        def fake_get_soup(url):
+            asked.append(url)
+            raise RuntimeError("timed out")
+
+        r = self.Registrar()
+        r.get_soup = fake_get_soup
+        self.assertEqual(r.scrape(), [])
+        self.assertEqual(asked[1:], self.Registrar.CALENDAR_URLS)
+
+
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class NotFoundTest(unittest.TestCase):
+    def setUp(self):
+        self.Base = _load_real("base_scraper").BaseScraper
+
+    def error(self, status):
+        resp = requests.Response()
+        resp.status_code = status
+        return requests.HTTPError(f"{status} Client Error", response=resp)
+
+    def test_only_404_counts(self):
+        self.assertTrue(self.Base.is_not_found(self.error(404)))
+        self.assertFalse(self.Base.is_not_found(self.error(500)))
+        self.assertFalse(self.Base.is_not_found(requests.Timeout("slow")))
+        self.assertFalse(self.Base.is_not_found(ValueError("x")))
+
+    def test_list_ends_quietly_at_a_missing_page(self):
+        import contextlib
+        import io
+        cl = _load_real("campuslife_scraper").CampusLifeScraper()
+        calls = []
+
+        def fake_get_soup(url):
+            calls.append(url)
+            if len(calls) == 1:
+                return "page one"
+            raise self.error(404)
+
+        cl.get_soup = fake_get_soup
+        cl._parse_page = lambda soup: [{"link": "https://campuslife.umbc.edu/events/event/1/", "title": "A"}]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            events = cl.scrape()
+        self.assertEqual(len(events), 1)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(out.getvalue(), "")
