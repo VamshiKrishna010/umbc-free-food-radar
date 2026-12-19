@@ -159,6 +159,22 @@ def compute_event_fingerprint_hash(title: str, date: str, legacy_year: bool = Fa
     return hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:16]
 
 
+def source_summary(name: str, events: List[Dict[str, Any]], places: bool = True) -> str:
+    """One log line per source, so a scraper that breaks (0 events) or stops finding
+    places shows up in the GitHub Actions log instead of failing quietly."""
+    n = len(events)
+    if n == 0:
+        return f"[{name}] 0 events (site changed or empty?)"
+    placed = sum(1 for e in events if (e.get("description") or "").startswith("Location:"))
+    paid = sum(1 for e in events if "tickets from $" in (e.get("description") or "").lower())
+    line = f"[{name}] {n} event{'s' if n != 1 else ''}"
+    if places:
+        line += f", {placed} with a place"
+    if paid:
+        line += f", {paid} paid"
+    return line
+
+
 def get_event_id(ev: dict) -> str:
     """Return the deterministic title+date fingerprint hash ID for an event.
     Guarantees cross-website deduplication across all feeds.
@@ -530,6 +546,7 @@ def main():
     try:
         registrar = RegistrarScraper()
         important_dates = registrar.scrape()
+        print(f"  {source_summary('Registrar', important_dates, places=False)}")
         for date_item in important_dates:
             date_item["category"] = CATEGORY_IMPORTANT_DATE
             date_item["id"] = get_event_id(date_item)
@@ -688,7 +705,9 @@ def main():
     for scraper_class, name in campus_scrapers:
         try:
             scraper_inst = scraper_class()
-            for ev in scraper_inst.scrape():
+            scraped = scraper_inst.scrape()
+            print(f"  {source_summary(name, scraped)}")
+            for ev in scraped:
                 eid = get_event_id(ev)
                 if not eid:
                     continue
