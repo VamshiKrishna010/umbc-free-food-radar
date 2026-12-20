@@ -20,10 +20,10 @@ const NO_STORE_HEADERS = {
 // for up to 5 more minutes while it fetches a fresh copy in the background. The
 // scraper only refreshes the table every half hour or so, so this saves a
 // Supabase round trip (several, past 1000 rows) and the processing below on
-// almost every visit.
-// max-age=0 keeps browsers from holding on to their own copy.
+// almost every visit. The browser may also keep its copy for a minute, so
+// opening the site again right away makes no request at all.
 const CDN_CACHE_HEADERS = {
-  "Cache-Control": "public, max-age=0, s-maxage=60, stale-while-revalidate=300",
+  "Cache-Control": "public, max-age=60, s-maxage=60, stale-while-revalidate=300",
 };
 
 const PAGE_SIZE = 1000;
