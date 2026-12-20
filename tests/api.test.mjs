@@ -61,6 +61,11 @@ test('the list comes back processed: dates, food, places, one copy of each event
   assert.equal('timed' in deadline, false);
 });
 
+test('browsers and the CDN may each keep the list for a minute', async () => {
+  const res = await call();
+  assert.equal(res.headers['cache-control'], 'public, max-age=60, s-maxage=60, stale-while-revalidate=300');
+});
+
 test('?id= returns that one event, processed too', async () => {
   const res = await call({ id: 'a' });
   assert.equal(res.statusCode, 200);
