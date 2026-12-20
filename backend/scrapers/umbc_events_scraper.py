@@ -57,6 +57,77 @@ class UMBCEventsScraper(BaseScraper):
     def parse_ical(text: str) -> List[Dict]:
         return ical.parse_ical(text, source="UMBC Events")
 
+    def _scrape_api(self) -> List[Dict]:
+        events = []
+        seen_links = set()
+        next_url = self.API_URL
+        max_pages = 4  # Scrape up to 200 events
+
+        for _ in range(max_pages):
+            if not next_url:
+                break
+            try:
+                resp = requests.get(next_url, headers=self.headers, timeout=12)
+                if resp.status_code != 200:
+                    break
+                data = resp.json()
+            except Exception as e:
+                print(f"  [UMBC Events] API request failed ({next_url}): {e}")
+                break
+
+            items = data.get("events", [])
+            if not items:
+                break
+
+            for item in items:
+                link = (item.get("url") or "").strip()
+                if not link or link in seen_links:
+                    continue
+                seen_links.add(link)
+
+                # Clean Title
+                raw_title = item.get("title") or ""
+                clean_title = html.unescape(raw_title).replace("\ufffd", "—").strip()
+                if not clean_title or len(clean_title) < 3:
+                    continue
+
+                # Format Date
+                start_str = item.get("start_date") or ""
+                date_str = start_str
+                if start_str:
+                    try:
+                        dt = datetime.strptime(start_str, "%Y-%m-%d %H:%M:%S")
+                        date_str = dt.strftime("%b %d, %Y %I:%M %p").replace(" 0", " ")
+                    except Exception:
+                        date_str = start_str
+
+                # Extract Venue / Location
+                venue_name = ""
+                venue_data = item.get("venue")
+                if isinstance(venue_data, dict):
+                    venue_name = venue_data.get("venue") or ""
+
+                # Extract Clean Description
+                raw_desc = item.get("excerpt") or item.get("description") or ""
+                desc_text = BeautifulSoup(raw_desc, "html.parser").get_text(separator=" ", strip=True)
+                desc_text = html.unescape(desc_text).replace("\ufffd", "—").strip()
+
+                full_desc = self.with_location(venue_name, desc_text)
+
+                event = {
+                    "title": clean_title[:200],
+                    "date": date_str or "TBA",
+                    "description": full_desc[:500] if full_desc else "",
+                    "link": link,
+                    "source": "UMBC Events",
+                }
+                events.append(event)
+
+            next_url = data.get("next_rest_url")
+
+        return events
+
+
     def _scrape_fallback_html(self) -> List[Dict]:
         events = []
         seen_links = set()
