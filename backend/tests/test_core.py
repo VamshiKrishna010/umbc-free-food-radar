@@ -221,6 +221,12 @@ class SourceSummaryTest(unittest.TestCase):
     def test_empty_source_is_flagged(self):
         self.assertIn("0 events", main.source_summary("UMBC Events", []))
 
+    def test_groups_line(self):
+        self.assertEqual(main.groups_summary(9, 13, []), "[myUMBC groups] 9 events from 13 groups")
+        self.assertEqual(main.groups_summary(1, 13, ["SGA", "BSU"]), "[myUMBC groups] 1 event from 13 groups; none from SGA, BSU")
+        many = [f"G{i}" for i in range(7)]
+        self.assertTrue(main.groups_summary(0, 13, many).endswith("G0, G1, G2, G3, G4 and 2 more"))
+
 
 if __name__ == "__main__":
     unittest.main()

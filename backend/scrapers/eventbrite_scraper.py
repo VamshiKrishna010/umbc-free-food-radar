@@ -1,4 +1,5 @@
 import re
+import time
 from typing import List, Dict
 from bs4 import BeautifulSoup
 from .base_scraper import BaseScraper
@@ -64,14 +65,30 @@ class EventbriteScraper(BaseScraper):
     def __init__(self):
         super().__init__("https://www.eventbrite.com/d/md--baltimore/umbc/")
 
+    RETRY_WAIT_SECONDS = 20
+
     def scrape(self) -> List[Dict]:
+        # Some runs get a page with no events (2 of the 3 runs after Dec 19
+        # evening logged 0), so try once more before giving up, and say what
+        # page came back so the log shows why.
+        for attempt in (1, 2):
+            try:
+                soup = self.get_soup_js(self.base_url, wait_selector=".search-main-content", timeout=20000)
+            except Exception as e:
+                print(f"  Eventbrite fail (try {attempt}): {e}")
+                soup = None
+            events = self.parse(soup) if soup is not None else []
+            if events:
+                return events
+            if soup is not None:
+                title = soup.title.get_text(" ", strip=True)[:80] if soup.title else "no title"
+                print(f"  Eventbrite: no events on try {attempt} (page title: {title!r})")
+            if attempt == 1:
+                time.sleep(self.RETRY_WAIT_SECONDS)
+        return []
+
+    def parse(self, soup) -> List[Dict]:
         events = []
-        try:
-            soup = self.get_soup_js(self.base_url, wait_selector=".search-main-content", timeout=20000)
-        except Exception as e:
-            print(f"Eventbrite fail: {e}")
-            return events
-            
         seen_links = set()
         for a in soup.find_all("a", href=True):
             href = a["href"]

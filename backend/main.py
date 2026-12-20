@@ -175,6 +175,15 @@ def source_summary(name: str, events: List[Dict[str, Any]], places: bool = True)
     return line
 
 
+def groups_summary(total: int, groups: int, empty: List[str]) -> str:
+    """One log line for all the myUMBC groups, naming the ones that gave nothing."""
+    line = f"[myUMBC groups] {total} event{'s' if total != 1 else ''} from {groups} groups"
+    if empty:
+        shown = ", ".join(empty[:5]) + (f" and {len(empty) - 5} more" if len(empty) > 5 else "")
+        line += f"; none from {shown}"
+    return line
+
+
 def get_event_id(ev: dict) -> str:
     """Return the deterministic title+date fingerprint hash ID for an event.
     Guarantees cross-website deduplication across all feeds.
@@ -555,7 +564,9 @@ def main():
         print(f"  [ERROR] Registrar scraper failed: {e}")
     try:
         sbs = SBSScraper()
-        for date_item in sbs.scrape():
+        sbs_dates = sbs.scrape()
+        print(f"  {source_summary('SBS (billing)', sbs_dates, places=False)}")
+        for date_item in sbs_dates:
             date_item["category"] = CATEGORY_IMPORTANT_DATE
             date_item["id"] = get_event_id(date_item)
             all_events.append(date_item)
@@ -563,7 +574,9 @@ def main():
         print(f"  [ERROR] SBS scraper failed: {e}")
     try:
         official_dates = OfficialDatesScraper()
-        for date_item in official_dates.scrape():
+        official_list = official_dates.scrape()
+        print(f"  {source_summary('Official Dates', official_list, places=False)}")
+        for date_item in official_list:
             date_item["category"] = CATEGORY_IMPORTANT_DATE
             date_item["id"] = get_event_id(date_item)
             all_events.append(date_item)
@@ -579,6 +592,7 @@ def main():
         try:
             scraper = MyUMBCScraper(url)
             all_from_page = scraper.scrape()
+            print(f"  {source_summary('myUMBC ' + url.split('my.umbc.edu', 1)[-1], all_from_page)}")
             if url == "https://my.umbc.edu/events":
                 myumbc_cached_events = all_from_page
             food_events = scraper.filter_food_events(all_from_page)
@@ -596,7 +610,9 @@ def main():
     # Dining events (filter for food)
     try:
         dining = DiningScraper()
-        for ev in dining.filter_food_events(dining.scrape()):
+        dining_events = dining.scrape()
+        print(f"  {source_summary('Dining', dining_events)}")
+        for ev in dining.filter_food_events(dining_events):
             ev["category"] = CATEGORY_FOOD_EVENT
             ev["id"] = get_event_id(ev)
             if ev["id"] not in food_links:
@@ -638,6 +654,7 @@ def main():
     try:
         seb_scraper = SEBScraper()
         seb_events = seb_scraper.scrape()
+        print(f"  {source_summary('SEB', seb_events)}")
         seb_food = seb_scraper.filter_food_events(seb_events)
     except Exception as e:
         print(f"  [ERROR] SEB scraper failed: {e}")
@@ -747,10 +764,15 @@ def main():
         ("https://my3.my.umbc.edu/groups/shpe", "Society of Hispanic Professional Engineers"),
         ("https://my3.my.umbc.edu/groups/ieee", "IEEE UMBC Student Branch"),
     ]
+    group_total = 0
+    empty_groups = []
     for group_url, name in MYUMBC_GROUPS:
         try:
             scraper = MyUMBCGroupScraper(group_url, source_name=name)
             group_events = scraper.scrape()
+            group_total += len(group_events)
+            if not group_events:
+                empty_groups.append(name)
             food_from_group = scraper.filter_food_events(group_events)
             food_from_group_ids = {get_event_id(e) for e in food_from_group}
             for ev in group_events:
@@ -769,6 +791,8 @@ def main():
                         all_events.append(ev)
         except Exception as e:
             print(f"  [ERROR] myUMBC group ({name}) failed: {e}")
+            empty_groups.append(name)
+    print(f"  {groups_summary(group_total, len(MYUMBC_GROUPS), empty_groups)}")
 
     save_events(all_events)
     counts = {
