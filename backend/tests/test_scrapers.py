@@ -134,7 +134,8 @@ class UMBCEventsICalTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.U = _load_real("umbc_events_scraper").UMBCEventsScraper
+        cls.mod = _load_real("umbc_events_scraper")
+        cls.U = cls.mod.UMBCEventsScraper
 
     def test_reads_times_places_and_text(self):
         events = self.U.parse_ical(self.ICS)
@@ -161,6 +162,36 @@ class UMBCEventsICalTest(unittest.TestCase):
                          "Center for Art, Design, and Visual Culture (CADVC)")
         self.assertEqual(clean("1000 Hilltop Circle, Baltimore, MD, 21250"), "UMBC Main Campus")
         self.assertEqual(clean(""), "")
+
+    def test_scrape_end_to_end_when_the_api_refuses(self):
+        # Only requests.get is faked, so a missing step (like the API reader) fails here.
+        import contextlib
+        import io
+        scraper = self.U()
+        module = self.mod
+        asked = []
+        ics = self.ICS
+
+        class Resp:
+            def __init__(self, status, text=""):
+                self.status_code, self.text = status, text
+
+            def json(self):
+                return {}
+
+        def fake_get(url, **kwargs):
+            asked.append(url)
+            return Resp(200, ics) if "ical=1" in url else Resp(403)
+
+        saved = module.requests.get
+        module.requests.get = fake_get
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                events = scraper.scrape()
+        finally:
+            module.requests.get = saved
+        self.assertEqual(asked, [self.U.API_URL, self.U.ICAL_URL])
+        self.assertEqual(len(events), 4)
 
     def test_order_api_then_ical_then_html(self):
         import contextlib
@@ -652,7 +683,8 @@ class UMBCEventsICalTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.U = _load_real("umbc_events_scraper").UMBCEventsScraper
+        cls.mod = _load_real("umbc_events_scraper")
+        cls.U = cls.mod.UMBCEventsScraper
 
     def test_reads_times_places_and_text(self):
         events = self.U.parse_ical(self.ICS)
@@ -679,6 +711,36 @@ class UMBCEventsICalTest(unittest.TestCase):
                          "Center for Art, Design, and Visual Culture (CADVC)")
         self.assertEqual(clean("1000 Hilltop Circle, Baltimore, MD, 21250"), "UMBC Main Campus")
         self.assertEqual(clean(""), "")
+
+    def test_scrape_end_to_end_when_the_api_refuses(self):
+        # Only requests.get is faked, so a missing step (like the API reader) fails here.
+        import contextlib
+        import io
+        scraper = self.U()
+        module = self.mod
+        asked = []
+        ics = self.ICS
+
+        class Resp:
+            def __init__(self, status, text=""):
+                self.status_code, self.text = status, text
+
+            def json(self):
+                return {}
+
+        def fake_get(url, **kwargs):
+            asked.append(url)
+            return Resp(200, ics) if "ical=1" in url else Resp(403)
+
+        saved = module.requests.get
+        module.requests.get = fake_get
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                events = scraper.scrape()
+        finally:
+            module.requests.get = saved
+        self.assertEqual(asked, [self.U.API_URL, self.U.ICAL_URL])
+        self.assertEqual(len(events), 4)
 
     def test_order_api_then_ical_then_html(self):
         import contextlib

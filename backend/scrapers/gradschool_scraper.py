@@ -100,7 +100,10 @@ class GradSchoolScraper(BaseScraper):
         """Upcoming events from each public Google Calendar the page embeds."""
         today = today or datetime.now(ical.LOCAL_TZ).date()
         events = []
-        for cal in self.calendar_ids(soup):
+        ids = self.calendar_ids(soup)
+        embeds = sum(1 for t in soup.find_all(["iframe", "a"]) if "calendar.google.com" in (t.get("src") or t.get("href") or ""))
+        total = 0
+        for cal in ids:
             url = f"https://calendar.google.com/calendar/ical/{quote(cal)}/public/basic.ics"
             try:
                 resp = self.session_get(url)
@@ -110,9 +113,13 @@ class GradSchoolScraper(BaseScraper):
             if resp.status_code != 200 or "BEGIN:VCALENDAR" not in resp.text:
                 print(f"  {source_name} calendar: HTTP {resp.status_code} (not public?)")
                 continue
+            total += resp.text.count("BEGIN:VEVENT")
             events += ical.parse_ical(resp.text, source=source_name, default_link=page_url,
                                       since=today - timedelta(days=1),
                                       until=today + timedelta(days=self.DAYS_AHEAD))
+        if embeds or ids:
+            print(f"  {source_name}: {len(ids)} Google calendars from {embeds} embeds, {total} events in them,"
+                  f" {len(events)} in the next {self.DAYS_AHEAD} days")
         return events
 
     def session_get(self, url: str):
