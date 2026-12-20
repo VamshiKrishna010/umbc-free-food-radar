@@ -203,3 +203,128 @@ class NotFoundTest(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertEqual(len(calls), 2)
         self.assertEqual(out.getvalue(), "")
+
+
+MEETUP_PAGE = """
+<html><head>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":"Baltimore Coders"}</script>
+<script type="application/ld+json">[{"@context":"https://schema.org","@type":"Event","name":"Hack night",
+ "startDate":"2026-12-22T18:30:00-05:00",
+ "location":{"@type":"Place","name":"Spark Baltimore",
+  "address":{"@type":"PostalAddress","streetAddress":"8 Market Pl","addressLocality":"Baltimore","addressRegion":"MD"}}}]</script>
+</head><body></body></html>
+"""
+
+
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class JsonLdPlaceTest(unittest.TestCase):
+    def setUp(self):
+        from bs4 import BeautifulSoup
+        self.soup = BeautifulSoup
+        self.Base = _load_real("base_scraper").BaseScraper
+
+    def test_place_shapes(self):
+        place = self.Base.jsonld_place
+        self.assertEqual(place({"@type": "Place", "name": "Chesapeake Employers Insurance Arena",
+                                "address": {"addressLocality": "Catonsville", "addressRegion": "MD"}}),
+                         "Chesapeake Employers Insurance Arena, Catonsville, MD")
+        self.assertEqual(place({"@type": "Place", "name": "UMBC Stadium, Catonsville",
+                                "address": {"addressLocality": "Catonsville", "addressRegion": "MD"}}),
+                         "UMBC Stadium, Catonsville")
+        self.assertEqual(place({"@type": "VirtualLocation", "url": "https://zoom.us/j/1"}), "Online")
+        self.assertEqual(place([{"@type": "Place"}, "  Agganis   Arena "]), "Agganis Arena")
+        self.assertEqual(place({"@type": "Place", "address": "Boston, MA"}), "Boston, MA")
+        self.assertEqual(place(None), "")
+        self.assertEqual(place({}), "")
+
+    def test_finds_events_in_any_script(self):
+        events = self.Base.jsonld_events(self.soup(MEETUP_PAGE + "<script type='application/ld+json'>{bad</script>",
+                                                   "html.parser"))
+        self.assertEqual([e["name"] for e in events], ["Hack night"])
+        graph = '{"@graph":[{"@type":"SportsEvent","name":"Game"},{"@type":"WebPage"}]}'
+        found = self.Base.jsonld_events(self.soup(f"<script type='application/ld+json'>{graph}</script>", "html.parser"))
+        self.assertEqual([e["name"] for e in found], ["Game"])
+
+    def test_meetup_reads_the_event_page(self):
+        meetup = _load_real("meetup_scraper").MeetupScraper
+        self.assertEqual(meetup.place_from_soup(self.soup(MEETUP_PAGE, "html.parser")), "Spark Baltimore")
+        self.assertEqual(meetup.place_from_soup(self.soup("<p>no data</p>", "html.parser")), "")
+        m = meetup()
+        asked = []
+        m.get_soup = lambda url: asked.append(url) or self.soup(MEETUP_PAGE, "html.parser")
+        self.assertEqual(m.place_from_page("https://evil.example/events/1"), "")
+        self.assertEqual(m.place_from_page("https://www.meetup.com/baltimore-coders/events/123/"),
+                         "Spark Baltimore")
+        self.assertEqual(asked, ["https://www.meetup.com/baltimore-coders/events/123/"])
+
+    def test_meetup_scrape_adds_places(self):
+        meetup = _load_real("meetup_scraper").MeetupScraper
+        search = """<div><h3>Hack night at Spark</h3>
+          <a href="https://www.meetup.com/baltimore-coders/events/123/?eventOrigin=find">x</a>
+          <time>Tue, Dec 22 · 6:30 PM EST</time></div>"""
+        m = meetup()
+        m.get_soup_js = lambda url, **kw: self.soup(search, "html.parser")
+        m.get_soup = lambda url: self.soup(MEETUP_PAGE, "html.parser")
+        events = m.scrape()
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["description"], "Location: Spark Baltimore — Hack night at Spark")
+        self.assertEqual(events[0]["link"], "https://www.meetup.com/baltimore-coders/events/123/")
+
+    def test_athletics_keeps_the_venue(self):
+        ath = _load_real("athletics_scraper").AthleticsScraper()
+        ld = ('{"@type":"SportsEvent","name":"Men\'s Basketball vs Towson","startDate":"2026-12-28T19:00:00",'
+              '"location":{"@type":"Place","name":"Chesapeake Employers Insurance Arena",'
+              '"address":{"addressLocality":"Catonsville","addressRegion":"MD"}}}')
+        events = ath._parse_json_ld_events(self.soup(f"<script type='application/ld+json'>{ld}</script>", "html.parser"),
+                                           ath.COMPOSITE_URL)
+        self.assertEqual(events[0]["description"], "Location: Chesapeake Employers Insurance Arena, Catonsville, MD")
+
+
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class EventbriteRetryTest(unittest.TestCase):
+    def setUp(self):
+        from bs4 import BeautifulSoup
+        self.soup = BeautifulSoup
+        self.Eb = _load_real("eventbrite_scraper").EventbriteScraper
+
+    def run_with(self, pages):
+        import contextlib
+        import io
+        eb = self.Eb()
+        eb.RETRY_WAIT_SECONDS = 0
+        calls = []
+
+        def fake(url, **kw):
+            calls.append(url)
+            page = pages[min(len(calls), len(pages)) - 1]
+            if isinstance(page, Exception):
+                raise page
+            return self.soup(page, "html.parser")
+
+        eb.get_soup_js = fake
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            events = eb.scrape()
+        return events, calls, out.getvalue()
+
+    CARD = "<section><a href='/e/pizza-night-1'>Pizza night at UMBC</a><p>Sat, Jan 10 • 1:00 PM</p><p>UMBC</p><p>Free</p></section>"
+
+    def test_second_try_after_empty_page(self):
+        events, calls, log = self.run_with(["<title>Just a moment...</title><p>checking</p>", self.CARD])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(events[0]["link"], "https://www.eventbrite.com/e/pizza-night-1")
+        self.assertIn("'Just a moment...'", log)
+
+    def test_one_try_when_events_found(self):
+        events, calls, _ = self.run_with([self.CARD])
+        self.assertEqual((len(events), len(calls)), (1, 1))
+
+    def test_gives_up_after_two(self):
+        events, calls, log = self.run_with([RuntimeError("boom"), "<p>nothing</p>"])
+        self.assertEqual((events, len(calls)), ([], 2))
+        self.assertIn("try 1", log)
+        self.assertIn("no title", log)
+
+
+if __name__ == "__main__":
+    unittest.main()
