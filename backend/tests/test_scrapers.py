@@ -179,6 +179,57 @@ class UMBCEventsICalTest(unittest.TestCase):
         self.assertEqual(calls, ["api", "ical", "api", "ical", "html"])
 
 
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class SBSTest(unittest.TestCase):
+    """SBS's billing page now states the monthly due day in words, with no tables (backlog 22)."""
+
+    # The page's own sentences (sbs.umbc.edu/billing/e-billing-schedule/).
+    PAGE = ("<main><h1>E-Billing Schedule</h1><p>E-Bills are electronically sent on the first business day"
+            " of each month and are due on the 20th of each month.</p><p>Late fees are assessed on the 25th"
+            " of each month.</p><p>UMBC does not issue paper bills.</p></main>")
+
+    @classmethod
+    def setUpClass(cls):
+        mod = _load_real("sbs_scraper")
+        cls.S = mod.SBSScraper
+        cls.ordinal = staticmethod(mod.ordinal)
+
+    def scrape(self, page, today):
+        from bs4 import BeautifulSoup
+        from datetime import date
+        sbs = self.S()
+        sbs.get_soup = lambda url: BeautifulSoup(page, "html.parser")
+        return sbs.scrape(today=date(*today))
+
+    def test_monthly_due_dates_from_the_text(self):
+        events = self.scrape(self.PAGE, (2026, 12, 20))
+        self.assertEqual([(e["title"], e["date"]) for e in events], [
+            ("E-Bill Due (December)", "Dec 20, 2026"),
+            ("E-Bill Due (January)", "Jan 20, 2027"),
+            ("E-Bill Due (February)", "Feb 20, 2027"),
+        ])
+        self.assertIn("due on the 20th", events[0]["description"])
+        self.assertIn("Late fees are charged on the 25th (Dec 25)", events[0]["description"])
+        self.assertEqual(events[0]["source"], "Student Business Services")
+
+    def test_passed_due_day_starts_next_month(self):
+        events = self.scrape(self.PAGE, (2026, 12, 21))
+        self.assertEqual([e["date"] for e in events], ["Jan 20, 2027", "Feb 20, 2027", "Mar 20, 2027"])
+
+    def test_tables_still_read_first(self):
+        page = ("<h5>Spring</h5><table><tr><th>Sent</th><th>Term</th><th>Due</th><th>Late</th></tr>"
+                "<tr><td>Jan 1</td><td>Spring</td><td>Jan 20, 2027</td><td>Jan 25, 2027</td></tr></table>" + self.PAGE)
+        events = self.scrape(page, (2026, 12, 20))
+        self.assertEqual([(e["title"], e["date"]) for e in events], [("E-Bill Due (Spring)", "Jan 20, 2027")])
+
+    def test_nothing_when_the_sentence_is_gone(self):
+        self.assertEqual(self.scrape("<p>Billing information</p>", (2026, 12, 20)), [])
+
+    def test_ordinals(self):
+        self.assertEqual([self.ordinal(n) for n in (1, 2, 3, 11, 12, 20, 21, 22, 25)],
+                         ["1st", "2nd", "3rd", "11th", "12th", "20th", "21st", "22nd", "25th"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -508,6 +559,57 @@ class UMBCEventsICalTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(scraper.scrape(), [{"title": "From HTML"}])
         self.assertEqual(calls, ["api", "ical", "api", "ical", "html"])
+
+
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class SBSTest(unittest.TestCase):
+    """SBS's billing page now states the monthly due day in words, with no tables (backlog 22)."""
+
+    # The page's own sentences (sbs.umbc.edu/billing/e-billing-schedule/).
+    PAGE = ("<main><h1>E-Billing Schedule</h1><p>E-Bills are electronically sent on the first business day"
+            " of each month and are due on the 20th of each month.</p><p>Late fees are assessed on the 25th"
+            " of each month.</p><p>UMBC does not issue paper bills.</p></main>")
+
+    @classmethod
+    def setUpClass(cls):
+        mod = _load_real("sbs_scraper")
+        cls.S = mod.SBSScraper
+        cls.ordinal = staticmethod(mod.ordinal)
+
+    def scrape(self, page, today):
+        from bs4 import BeautifulSoup
+        from datetime import date
+        sbs = self.S()
+        sbs.get_soup = lambda url: BeautifulSoup(page, "html.parser")
+        return sbs.scrape(today=date(*today))
+
+    def test_monthly_due_dates_from_the_text(self):
+        events = self.scrape(self.PAGE, (2026, 12, 20))
+        self.assertEqual([(e["title"], e["date"]) for e in events], [
+            ("E-Bill Due (December)", "Dec 20, 2026"),
+            ("E-Bill Due (January)", "Jan 20, 2027"),
+            ("E-Bill Due (February)", "Feb 20, 2027"),
+        ])
+        self.assertIn("due on the 20th", events[0]["description"])
+        self.assertIn("Late fees are charged on the 25th (Dec 25)", events[0]["description"])
+        self.assertEqual(events[0]["source"], "Student Business Services")
+
+    def test_passed_due_day_starts_next_month(self):
+        events = self.scrape(self.PAGE, (2026, 12, 21))
+        self.assertEqual([e["date"] for e in events], ["Jan 20, 2027", "Feb 20, 2027", "Mar 20, 2027"])
+
+    def test_tables_still_read_first(self):
+        page = ("<h5>Spring</h5><table><tr><th>Sent</th><th>Term</th><th>Due</th><th>Late</th></tr>"
+                "<tr><td>Jan 1</td><td>Spring</td><td>Jan 20, 2027</td><td>Jan 25, 2027</td></tr></table>" + self.PAGE)
+        events = self.scrape(page, (2026, 12, 20))
+        self.assertEqual([(e["title"], e["date"]) for e in events], [("E-Bill Due (Spring)", "Jan 20, 2027")])
+
+    def test_nothing_when_the_sentence_is_gone(self):
+        self.assertEqual(self.scrape("<p>Billing information</p>", (2026, 12, 20)), [])
+
+    def test_ordinals(self):
+        self.assertEqual([self.ordinal(n) for n in (1, 2, 3, 11, 12, 20, 21, 22, 25)],
+                         ["1st", "2nd", "3rd", "11th", "12th", "20th", "21st", "22nd", "25th"])
 
 
 if __name__ == "__main__":
