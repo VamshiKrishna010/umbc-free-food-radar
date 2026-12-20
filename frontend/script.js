@@ -299,6 +299,9 @@
   function areaOf(location) {
     const loc = (location || '').trim();
     if (!loc || loc === LOCATION_UNKNOWN || /^(umbc( campus)?|tba|tbd|campus)$/i.test(loc)) return AREA_NONE;
+    // A place ending in another state ("Agganis Arena, Boston, MA") is an away game
+    // or a trip, not a campus building, even if a word matches (UC Davis, Chesapeake).
+    if (/,\s*(?!MD\b)[A-Z]{2}\s*$/.test(loc)) return AREA_OTHER;
     for (const [label, pattern] of AREA_RULES) {
       if (pattern.test(loc)) return label;
     }
