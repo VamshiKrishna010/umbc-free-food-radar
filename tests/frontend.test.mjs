@@ -301,3 +301,22 @@ test('extractFoodItems names real food words only', () => {
   // With nothing found, the scraper's keyword is used.
   assert.deepEqual([...extractFoodItems('Come hang out', 'Free food')], ['Free food']);
 });
+
+test('the Saved badge counts only saved events the Saved tab shows', () => {
+  const { normalizeEvent, savedBadgeCount, isUpcoming } = loadApp(DEC_17);
+  const yesterday = normalizeEvent({ id: 'past', title: 'Wellbeing lunch', description: 'Lunch', date: 'December 16, 2026 12 PM - 1 PM' });
+  const earlierToday = normalizeEvent({ id: 'today', title: 'Breakfast', description: 'Breakfast', date: 'December 17, 2026 9 AM - 10 AM' });
+  const tomorrow = normalizeEvent({ id: 'next', title: 'Pizza night', description: 'Pizza', date: 'December 18, 2026 6 PM - 8 PM' });
+  const weekly = normalizeEvent({ id: 'weekly', title: 'Tea time', description: 'Tea', date: 'Every Thursday' });
+  const unsaved = normalizeEvent({ id: 'other', title: 'Talk', description: 'Talk', date: 'December 19, 2026 1 PM' });
+  const events = [yesterday, earlierToday, tomorrow, weekly, unsaved];
+
+  assert.equal(isUpcoming(yesterday), false);
+  assert.equal(isUpcoming(earlierToday), true); // still listed until the day is over
+  assert.equal(isUpcoming(weekly), true);
+
+  // 'gone' is a saved id whose event is no longer in the list.
+  const saved = new Set(['past', 'today', 'next', 'weekly', 'gone']);
+  assert.equal(savedBadgeCount(events, saved), 3);
+  assert.equal(savedBadgeCount(events, new Set()), 0);
+});

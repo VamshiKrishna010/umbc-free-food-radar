@@ -645,6 +645,20 @@
   setInterval(updateFreshnessLabel, 60000);
 
   // --- Filtering & Selection ---
+  // The "Upcoming" rule: an event that finished before today is left out.
+  // Events with no date (weekly, ongoing) always count.
+  function isUpcoming(e, now = new Date()) {
+    if (!e.start) return true;
+    return !(dayDiff(e.start, now) < 0 && (e.end ? e.end < now : true));
+  }
+
+  // The Saved badge counts what the Saved tab shows by default: saved events
+  // that are still in the list and not over. Saved ids of past events, or of
+  // events the scraper has since removed, stay stored but are not counted.
+  function savedBadgeCount(events, savedIds, now = new Date()) {
+    return events.filter((e) => savedIds.has(e.id) && isUpcoming(e, now)).length;
+  }
+
   function getFilteredEvents() {
     const now = new Date();
     const query = searchQuery.trim().toLowerCase();
@@ -684,13 +698,7 @@
 
       // 4. Date filter (When)
       if (activeDateFilter === 'upcoming') {
-        if (e.start) {
-          const nDays = dayDiff(e.start, now);
-          // If the event finished before today, exclude it from upcoming view
-          if (nDays < 0 && (e.end ? e.end < now : true)) {
-            return false;
-          }
-        }
+        if (!isUpcoming(e, now)) return false;
       } else if (e.start) {
         const nDays = dayDiff(e.start, now);
         if (activeDateFilter === 'today' && nDays !== 0) return false;
@@ -1597,7 +1605,7 @@
       { id: 'food', label: 'Free food', icon: 'food', n: allEvents.filter((e) => e.category === 'food_event' && isCurrent(e)).length },
       { id: 'events', label: 'Events', icon: 'ticket', n: allEvents.filter((e) => e.category === 'campus_event' && isCurrent(e)).length },
       { id: 'deadlines', label: 'Deadlines', icon: 'alarm', n: allEvents.filter((e) => e.category === 'important_date' && isCurrent(e)).length },
-      { id: 'saved', label: 'Saved', icon: 'bookmark', n: savedEventIds.size },
+      { id: 'saved', label: 'Saved', icon: 'bookmark', n: savedBadgeCount(allEvents, savedEventIds, now) },
     ];
 
     document.getElementById('primaryNav').innerHTML = NAV.map((n) => `
@@ -1878,6 +1886,7 @@
     window.__FOOD_RADAR_TEST__.exports = {
       parseEventDate, readTimes, localIsoDate, safeHttpUrl, isSafeId, isLegacyLinkId,
       icsText, icsFold, buildIcs, extractFoodItems, extractLocation, areaOf, normalizeEvent, stripLocationPrefix,
+      isUpcoming, savedBadgeCount,
     };
   }
 
