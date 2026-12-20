@@ -84,7 +84,7 @@ sequenceDiagram
 │
 ├── api/                          # Serverless backend endpoints (Vercel)
 │   ├── events.js                 # Event list: reads Supabase, sends ready events
-│   └── _lib/events-core.mjs      # Dates, food words, places, duplicate merge
+│   └── _lib/events-core.js      # Dates, food words, places, duplicate merge
 │
 ├── tests/                        # Website, API and rate-limit tests (node --test)
 ├── middleware.js                 # Edge middleware for rate limiting

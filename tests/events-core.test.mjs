@@ -1,4 +1,4 @@
-// Tests for the server's event work in api/_lib/events-core.mjs: reading date
+// Tests for the server's event work in api/_lib/events-core.js: reading date
 // text, finding food words and places, and merging duplicates. Run with `npm test`.
 //
 // The server runs in UTC, so these run in UTC too, and check that dates still
@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import {
   parseEventDate, extractLocation, stripLocationPrefix, areaOf, extractFoodItems,
   normalizeEvent, deduplicateEvents, processEvents, zoneParts, zonedDate,
-} from '../api/_lib/events-core.mjs';
+} from '../api/_lib/events-core.js';
 
 // UMBC wall-clock text, like "2026-12-13 18:00", so failures are easy to read.
 const pad = (n) => String(n).padStart(2, '0');
