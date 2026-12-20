@@ -202,6 +202,28 @@ Running notes of bugs found and features added by the daily dev runs.
 - **Change:** each campus source logs a line like "[Eventbrite (UMBC)] 14 events, 12 with a place, 3 paid", or "0 events (site changed or empty?)". A 404 on page 2 or later ends the list without a log line; a 404 on page 1, or any other error, is still logged.
 - **How I checked:** tests for the summary line (places, paid, one event, empty source) and for a list whose page 2 answers 404 (stops, keeps page 1, prints nothing).
 
+## 2026-12-20
+
+### Checked: Eventbrite places (backlog 18)
+- **What the log showed:** the Dec 19 evening scraper run found 20 Eventbrite events, 17 with a place and 19 paid, so the card reading works. The next two runs (Dec 19 22:50 and Dec 20 01:40 UTC) found 0. Nothing is lost when that happens (stored events stay until 30 days after their date), but the list stops getting new Eventbrite events.
+- **Fix:** when the page has no events, the scraper waits 20 seconds and tries once more, and logs the page's title each time, so the next 0 shows whether Eventbrite sent a check page or an empty search.
+
+### Added: places for Athletics games (283 events, none had a place)
+- **Bug:** the athletics calendar's JSON-LD names each game's venue, but the scraper kept only the name, date and description, so every game said "Location not listed".
+- **Fix:** a shared `jsonld_place` in `base_scraper.py` reads a schema.org `location` (a Place with its town, a plain string, or "Online"), and Athletics saves it as the "Location: ..." line. Away games show the other school's arena and town.
+- **Site side:** a place that ends in another state ("Agganis Arena, Boston, MA") now counts as "Somewhere else" in the Near filter, so an away game at UC Davis isn't filed under University Center. script v=15.
+
+### Added: places for Meetup events (backlog 17)
+- **Fix:** the search cards have no venue, so the scraper opens each event page (20 at most, plain requests with the usual timeout) and reads the place from its JSON-LD. Only meetup.com links are opened.
+- **Not seen yet:** meetup.com is blocked here, so this is built on the usual schema.org markup, not today's page. The next scraper log's "[Meetup (UMBC)] ... with a place" line will say if it works.
+
+### Changed: every source now has a line in the scraper log
+- myUMBC (both pages), Dining, SEB, SBS and Official Dates had no count line, and the 13 myUMBC groups now share one line that names the groups that gave nothing. A source that quietly breaks is now visible.
+
+### Looked at, nothing to fix
+- Biology's events page really is empty for now ("There is nothing to show at this time"), so its 0 is right.
+- Tickets (universitytickets.com) is 0 every run, but the site can't be read from here, so I couldn't tell why. Added as backlog 21.
+
 ## Backlog (ranked, Dec 11 2026 review)
 
 Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first, then features, each roughly in the order I'd do them. Size: tiny (minutes), small (one run), medium (a run or two), large (several runs).
@@ -225,13 +247,15 @@ Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first
 
 15. **Done Dec 17 (evening).** ~~Locations can swallow the words after them.~~ `extractLocation` reads "University Center: Ballroom for pizza" as the location "University Center: Ballroom for pizza" (the part after the colon takes every word up to 45 characters). Only happens when the source gives no location. Fix: stop at a comma, period or words like "for" and "to". Small.
 16. **Done Dec 17 (evening).** ~~A query string makes the event list skip the CDN copy.~~ `/api/events?anything` is cached as a different URL, so each new query string makes the API page through Supabase again. The rate limit now keeps those at 60 a minute per address; the API could also ignore or reject unknown query strings. Small.
-17. **Meetup events have no place.** The Meetup scraper keeps only the title and date, so those show "Location not listed". Its cards or event pages may name a venue. Small.
-18. **Check the Eventbrite card parsing against the real page.** Built without seeing today's markup (the site is blocked here). After the next scraper run, look at a few Eventbrite rows: is the place a venue, and do paid events say "Tickets from"? Tiny.
+17. **Done Dec 20 (check the next log).** ~~Meetup events have no place.~~ The Meetup scraper keeps only the title and date, so those show "Location not listed". Its cards or event pages may name a venue. Small.
+18. **Done Dec 20.** ~~Check the Eventbrite card parsing against the real page.~~ (17 of 20 had a place, 19 paid; some runs get 0, now retried.) Built without seeing today's markup (the site is blocked here). After the next scraper run, look at a few Eventbrite rows: is the place a venue, and do paid events say "Tickets from"? Tiny.
 
 19. **The Graduate School's events pages are gone.** Every run logs 404 for gradschool.umbc.edu/news-events/ and /events/, then reads the home page. Find the new events page, or try the home page first. Tiny.
 20. **umbc.edu's events API returns 0 events** every run, so UMBC Events always falls back to the HTML list. Check whether the API moved or needs other options; the fallback gives less detail. Small.
 
-**Next up (Dec 19):** 18 (read the new per-source lines in the next scraper run's log: Eventbrite's place and paid counts, and any source at 0), 17 (Meetup places), 20, 19. Then check the steadier popovers and the Near chip on a real phone. 3 still waits on the Discord invite link. Run `npm test` before every push.
+21. **Tickets always finds 0 events.** umbctickets.universitytickets.com gives nothing every run. The site may need a different page or may block the scraper; it can't be read from the cloud box. Small.
+
+**Next up (Dec 20):** read the next scraper log for Meetup and Athletics places and Eventbrite's retry line, then 20 (umbc.edu events API), 21 (Tickets), 19 (Grad School). Check the Near chip on a real phone. 3 still waits on the Discord invite link. Run `npm test` before every push.
 
 ### Features
 1. **Done Dec 12.** ~~Cache the event list at Vercel's edge.~~ `api/events.js` sends `no-store`, so every visit hits Supabase (several requests once the table passes 1,000 rows). The scraper runs about every half hour, so `s-maxage=60, stale-while-revalidate=300` would make loads faster and cut database calls a lot. Also eases bug 9. Small.
