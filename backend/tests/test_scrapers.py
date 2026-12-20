@@ -230,6 +230,93 @@ class SBSTest(unittest.TestCase):
                          ["1st", "2nd", "3rd", "11th", "12th", "20th", "21st", "22nd", "25th"])
 
 
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class GradSchoolCalendarTest(unittest.TestCase):
+    """The Graduate School's events pages are gone; its home page embeds a Google Calendar (backlog 19)."""
+
+    CAL = "c_c01d56282d435f8ddb46ee6a16ccff8cb4a19145d16a55ac17416bb67a93b5ac@group.calendar.google.com"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.G = _load_real("gradschool_scraper").GradSchoolScraper
+
+    def embed(self, *ids, tag="a"):
+        import base64
+        srcs = "&".join("src=" + base64.urlsafe_b64encode(i.encode()).decode().rstrip("=") for i in ids)
+        url = f"https://calendar.google.com/calendar/embed?height=600&amp;ctz=America%2FNew_York&amp;{srcs}&amp;color=%23f4511e"
+        attr = "src" if tag == "iframe" else "href"
+        return f"<{tag} {attr}='{url}'>calendar</{tag}>"
+
+    def soup(self, html):
+        from bs4 import BeautifulSoup
+        return BeautifulSoup(html, "html.parser")
+
+    def test_ids_from_base64_and_plain_src(self):
+        other = "umbc.gsa@gmail.com"
+        page = self.embed(self.CAL, other) + "<iframe src='https://calendar.google.com/calendar/embed?src=plain%40umbc.edu'></iframe>"
+        page += "<a href='https://evil.example/calendar/embed?src=x'>no</a>" + self.embed("not an id")
+        self.assertEqual(self.G.calendar_ids(self.soup(page)), [self.CAL, other, "plain@umbc.edu"])
+
+    def test_upcoming_events_from_the_public_feed(self):
+        from datetime import date
+
+        class Resp:
+            status_code = 200
+            text = (
+                "BEGIN:VCALENDAR\r\nX-WR-TIMEZONE:America/New_York\r\n"
+                "BEGIN:VEVENT\r\nDTSTART:20270115T170000Z\r\nDTEND:20270115T183000Z\r\n"
+                "SUMMARY:Grad Writing Lunch\r\nLOCATION:The Commons\\, 329\r\n"
+                "DESCRIPTION:<b>Lunch</b> provided.<br>Sign up first.\r\nUID:a1@google.com\r\nEND:VEVENT\r\n"
+                "BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20270120\r\nSUMMARY:Spring add/drop ends\r\nUID:a2@google.com\r\nEND:VEVENT\r\n"
+                "BEGIN:VEVENT\r\nDTSTART:20240115T170000Z\r\nSUMMARY:Old event\r\nUID:a3@google.com\r\nEND:VEVENT\r\n"
+                "BEGIN:VEVENT\r\nDTSTART:20270201T170000Z\r\nSUMMARY:Called off\r\nSTATUS:CANCELLED\r\nUID:a4@google.com\r\nEND:VEVENT\r\n"
+                "BEGIN:VEVENT\r\nDTSTART:20271001T170000Z\r\nSUMMARY:Too far ahead\r\nUID:a5@google.com\r\nEND:VEVENT\r\n"
+                "END:VCALENDAR\r\n"
+            )
+
+        g = self.G()
+        asked = []
+        g.session_get = lambda url: asked.append(url) or Resp()
+        events = g.google_calendar_events(self.soup(self.embed(self.CAL)), "Graduate School",
+                                          "https://gradschool.umbc.edu/", today=date(2026, 12, 20))
+        self.assertEqual(asked, ["https://calendar.google.com/calendar/ical/" + self.CAL.replace("@", "%40") + "/public/basic.ics"])
+        self.assertEqual([(e["title"], e["date"]) for e in events], [
+            ("Grad Writing Lunch", "Jan 15, 2027 12:00 PM - 1:30 PM"),
+            ("Spring add/drop ends", "Jan 20, 2027"),
+        ])
+        self.assertEqual(events[0]["description"], "Location: The Commons, 329 — Lunch provided. Sign up first.")
+        self.assertEqual(events[0]["link"], "https://gradschool.umbc.edu/")
+        self.assertEqual(events[1]["description"], "")
+
+    def test_scrape_keeps_events_that_share_the_page_link(self):
+        import contextlib
+        import io
+        g = self.G()
+        g.get_soup = lambda url: self.soup("<p>home</p>")
+        g.google_calendar_events = lambda soup, name, url: [
+            {"title": t, "date": "Jan 15, 2027", "description": "", "link": url, "source": name}
+            for t in ("One", "Two")] if "gradschool" in url else []
+        with contextlib.redirect_stdout(io.StringIO()):
+            events = g.scrape()
+        self.assertEqual([e["title"] for e in events], ["One", "Two"])
+
+    def test_private_calendar_is_logged_not_fatal(self):
+        import contextlib
+        import io
+
+        class Resp:
+            status_code = 404
+            text = "Not Found"
+
+        g = self.G()
+        g.session_get = lambda url: Resp()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            events = g.google_calendar_events(self.soup(self.embed(self.CAL)), "Graduate School", "https://gradschool.umbc.edu/")
+        self.assertEqual(events, [])
+        self.assertIn("HTTP 404", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -610,6 +697,93 @@ class SBSTest(unittest.TestCase):
     def test_ordinals(self):
         self.assertEqual([self.ordinal(n) for n in (1, 2, 3, 11, 12, 20, 21, 22, 25)],
                          ["1st", "2nd", "3rd", "11th", "12th", "20th", "21st", "22nd", "25th"])
+
+
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class GradSchoolCalendarTest(unittest.TestCase):
+    """The Graduate School's events pages are gone; its home page embeds a Google Calendar (backlog 19)."""
+
+    CAL = "c_c01d56282d435f8ddb46ee6a16ccff8cb4a19145d16a55ac17416bb67a93b5ac@group.calendar.google.com"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.G = _load_real("gradschool_scraper").GradSchoolScraper
+
+    def embed(self, *ids, tag="a"):
+        import base64
+        srcs = "&".join("src=" + base64.urlsafe_b64encode(i.encode()).decode().rstrip("=") for i in ids)
+        url = f"https://calendar.google.com/calendar/embed?height=600&amp;ctz=America%2FNew_York&amp;{srcs}&amp;color=%23f4511e"
+        attr = "src" if tag == "iframe" else "href"
+        return f"<{tag} {attr}='{url}'>calendar</{tag}>"
+
+    def soup(self, html):
+        from bs4 import BeautifulSoup
+        return BeautifulSoup(html, "html.parser")
+
+    def test_ids_from_base64_and_plain_src(self):
+        other = "umbc.gsa@gmail.com"
+        page = self.embed(self.CAL, other) + "<iframe src='https://calendar.google.com/calendar/embed?src=plain%40umbc.edu'></iframe>"
+        page += "<a href='https://evil.example/calendar/embed?src=x'>no</a>" + self.embed("not an id")
+        self.assertEqual(self.G.calendar_ids(self.soup(page)), [self.CAL, other, "plain@umbc.edu"])
+
+    def test_upcoming_events_from_the_public_feed(self):
+        from datetime import date
+
+        class Resp:
+            status_code = 200
+            text = (
+                "BEGIN:VCALENDAR\r\nX-WR-TIMEZONE:America/New_York\r\n"
+                "BEGIN:VEVENT\r\nDTSTART:20270115T170000Z\r\nDTEND:20270115T183000Z\r\n"
+                "SUMMARY:Grad Writing Lunch\r\nLOCATION:The Commons\\, 329\r\n"
+                "DESCRIPTION:<b>Lunch</b> provided.<br>Sign up first.\r\nUID:a1@google.com\r\nEND:VEVENT\r\n"
+                "BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20270120\r\nSUMMARY:Spring add/drop ends\r\nUID:a2@google.com\r\nEND:VEVENT\r\n"
+                "BEGIN:VEVENT\r\nDTSTART:20240115T170000Z\r\nSUMMARY:Old event\r\nUID:a3@google.com\r\nEND:VEVENT\r\n"
+                "BEGIN:VEVENT\r\nDTSTART:20270201T170000Z\r\nSUMMARY:Called off\r\nSTATUS:CANCELLED\r\nUID:a4@google.com\r\nEND:VEVENT\r\n"
+                "BEGIN:VEVENT\r\nDTSTART:20271001T170000Z\r\nSUMMARY:Too far ahead\r\nUID:a5@google.com\r\nEND:VEVENT\r\n"
+                "END:VCALENDAR\r\n"
+            )
+
+        g = self.G()
+        asked = []
+        g.session_get = lambda url: asked.append(url) or Resp()
+        events = g.google_calendar_events(self.soup(self.embed(self.CAL)), "Graduate School",
+                                          "https://gradschool.umbc.edu/", today=date(2026, 12, 20))
+        self.assertEqual(asked, ["https://calendar.google.com/calendar/ical/" + self.CAL.replace("@", "%40") + "/public/basic.ics"])
+        self.assertEqual([(e["title"], e["date"]) for e in events], [
+            ("Grad Writing Lunch", "Jan 15, 2027 12:00 PM - 1:30 PM"),
+            ("Spring add/drop ends", "Jan 20, 2027"),
+        ])
+        self.assertEqual(events[0]["description"], "Location: The Commons, 329 — Lunch provided. Sign up first.")
+        self.assertEqual(events[0]["link"], "https://gradschool.umbc.edu/")
+        self.assertEqual(events[1]["description"], "")
+
+    def test_scrape_keeps_events_that_share_the_page_link(self):
+        import contextlib
+        import io
+        g = self.G()
+        g.get_soup = lambda url: self.soup("<p>home</p>")
+        g.google_calendar_events = lambda soup, name, url: [
+            {"title": t, "date": "Jan 15, 2027", "description": "", "link": url, "source": name}
+            for t in ("One", "Two")] if "gradschool" in url else []
+        with contextlib.redirect_stdout(io.StringIO()):
+            events = g.scrape()
+        self.assertEqual([e["title"] for e in events], ["One", "Two"])
+
+    def test_private_calendar_is_logged_not_fatal(self):
+        import contextlib
+        import io
+
+        class Resp:
+            status_code = 404
+            text = "Not Found"
+
+        g = self.G()
+        g.session_get = lambda url: Resp()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            events = g.google_calendar_events(self.soup(self.embed(self.CAL)), "Graduate School", "https://gradschool.umbc.edu/")
+        self.assertEqual(events, [])
+        self.assertIn("HTTP 404", out.getvalue())
 
 
 if __name__ == "__main__":
