@@ -63,7 +63,7 @@ sequenceDiagram
 ├── frontend/                     # Client-side user interface (PWA)
 │   ├── index.html                # Main application dashboard
 │   ├── styles.css                # Primary styling & theme tokens
-│   ├── script.js                 # Frontend interactions & calendar filtering
+│   ├── script.js                 # Filters, counts, saved items & drawing the page
 │   ├── event.html                # Redirects old event links to the main app
 │   ├── manifest.json             # Web App Manifest for PWA installation
 │   ├── sw.js                     # Service Worker for offline caching
@@ -83,9 +83,10 @@ sequenceDiagram
 │   └── pyrightconfig.json        # Python typing configuration
 │
 ├── api/                          # Serverless backend endpoints (Vercel)
-│   └── events.js                 # Proxy endpoint for Supabase events
+│   ├── events.js                 # Event list: reads Supabase, sends ready events
+│   └── _lib/events-core.mjs      # Dates, food words, places, duplicate merge
 │
-├── tests/                        # Website and rate-limit tests (node --test)
+├── tests/                        # Website, API and rate-limit tests (node --test)
 ├── middleware.js                 # Edge middleware for rate limiting
 ├── vercel.json                   # Vercel deployment configuration & rewrites
 ├── .github/workflows/scraper.yml # GitHub Actions automated cron job
