@@ -317,6 +317,55 @@ class GradSchoolCalendarTest(unittest.TestCase):
         self.assertIn("HTTP 404", out.getvalue())
 
 
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class MyUMBCListingTest(unittest.TestCase):
+    """myUMBC's /events/free-food page: the title link sits in div.title, with no heading (backlog 22).
+
+    Built from the Dec 20 scraper log ("div.title.first > div.content.last >
+    div.event-item.content-item.first > div.events-listing") and the page's text.
+    """
+
+    PAGE = """<title>Free Food · Events · myUMBC</title><div class="events-listing content-listing custom-view">
+    <div class="event-item content-item first"><div class="date"><span>Feb 8</span><span>5 PM</span></div>
+    <div class="content last"><a class="paw" href="/login?u=x">0</a><div class="group"><a href="/groups/careers">Career Center</a></div>
+    <div class="title first"><a href="https://my3.my.umbc.edu/groups/careers/events/161170">Graduate Student Networking Pop-Up</a></div>
+    <div class="subtitle">with Alumni</div><div class="location">The Commons : 329</div><p>Meet alumni.</p></div></div>
+    <div class="event-item content-item"><div class="date"><span>Mar 10</span><span>12 PM</span></div>
+    <div class="content last"><div class="title first"><a href="https://my3.my.umbc.edu/groups/library/events/160257">Retrievers Research and Write</a></div></div></div>
+    </div>"""
+
+    def scrape(self, page):
+        import contextlib
+        import io
+        from bs4 import BeautifulSoup
+        m = _load_real("myumbc_scraper").MyUMBCScraper("https://my.umbc.edu/events/free-food")
+        m.get_soup_authenticated = lambda url, wait_selector=None: BeautifulSoup(page, "html.parser")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            events = m.scrape()
+        return events, out.getvalue()
+
+    def test_titles_and_places(self):
+        events, log = self.scrape(self.PAGE)
+        self.assertEqual([e["title"] for e in events], ["Graduate Student Networking Pop-Up", "Retrievers Research and Write"])
+        self.assertTrue(events[0]["description"].startswith("Location: The Commons : 329 — "))
+        self.assertEqual(events[0]["date"], "Feb 8 5 PM")
+        self.assertFalse(events[1]["description"].startswith("Location:"))
+        self.assertEqual(log, "")
+
+    def test_old_layout_with_a_heading(self):
+        page = ("<div class='event-item'><h3>Pizza Social Night</h3><span>Feb 8</span>"
+                "<a href='/groups/sga/events/100'>View More</a></div>")
+        events, log = self.scrape(page)
+        self.assertEqual([e["title"] for e in events], ["Pizza Social Night"])
+        self.assertIn("no place in the event boxes", log)
+
+    def test_says_why_when_nothing_found(self):
+        events, log = self.scrape("<title>Login</title><ul><li><a href='/groups/x/events/5'>Thing</a></li></ul>")
+        self.assertEqual(events, [])
+        self.assertIn("1 event links, 1 outside an event box", log)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -784,6 +833,55 @@ class GradSchoolCalendarTest(unittest.TestCase):
             events = g.google_calendar_events(self.soup(self.embed(self.CAL)), "Graduate School", "https://gradschool.umbc.edu/")
         self.assertEqual(events, [])
         self.assertIn("HTTP 404", out.getvalue())
+
+
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class MyUMBCListingTest(unittest.TestCase):
+    """myUMBC's /events/free-food page: the title link sits in div.title, with no heading (backlog 22).
+
+    Built from the Dec 20 scraper log ("div.title.first > div.content.last >
+    div.event-item.content-item.first > div.events-listing") and the page's text.
+    """
+
+    PAGE = """<title>Free Food · Events · myUMBC</title><div class="events-listing content-listing custom-view">
+    <div class="event-item content-item first"><div class="date"><span>Feb 8</span><span>5 PM</span></div>
+    <div class="content last"><a class="paw" href="/login?u=x">0</a><div class="group"><a href="/groups/careers">Career Center</a></div>
+    <div class="title first"><a href="https://my3.my.umbc.edu/groups/careers/events/161170">Graduate Student Networking Pop-Up</a></div>
+    <div class="subtitle">with Alumni</div><div class="location">The Commons : 329</div><p>Meet alumni.</p></div></div>
+    <div class="event-item content-item"><div class="date"><span>Mar 10</span><span>12 PM</span></div>
+    <div class="content last"><div class="title first"><a href="https://my3.my.umbc.edu/groups/library/events/160257">Retrievers Research and Write</a></div></div></div>
+    </div>"""
+
+    def scrape(self, page):
+        import contextlib
+        import io
+        from bs4 import BeautifulSoup
+        m = _load_real("myumbc_scraper").MyUMBCScraper("https://my.umbc.edu/events/free-food")
+        m.get_soup_authenticated = lambda url, wait_selector=None: BeautifulSoup(page, "html.parser")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            events = m.scrape()
+        return events, out.getvalue()
+
+    def test_titles_and_places(self):
+        events, log = self.scrape(self.PAGE)
+        self.assertEqual([e["title"] for e in events], ["Graduate Student Networking Pop-Up", "Retrievers Research and Write"])
+        self.assertTrue(events[0]["description"].startswith("Location: The Commons : 329 — "))
+        self.assertEqual(events[0]["date"], "Feb 8 5 PM")
+        self.assertFalse(events[1]["description"].startswith("Location:"))
+        self.assertEqual(log, "")
+
+    def test_old_layout_with_a_heading(self):
+        page = ("<div class='event-item'><h3>Pizza Social Night</h3><span>Feb 8</span>"
+                "<a href='/groups/sga/events/100'>View More</a></div>")
+        events, log = self.scrape(page)
+        self.assertEqual([e["title"] for e in events], ["Pizza Social Night"])
+        self.assertIn("no place in the event boxes", log)
+
+    def test_says_why_when_nothing_found(self):
+        events, log = self.scrape("<title>Login</title><ul><li><a href='/groups/x/events/5'>Thing</a></li></ul>")
+        self.assertEqual(events, [])
+        self.assertIn("1 event links, 1 outside an event box", log)
 
 
 if __name__ == "__main__":

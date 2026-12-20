@@ -159,6 +159,17 @@ def compute_event_fingerprint_hash(title: str, date: str, legacy_year: bool = Fa
     return hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:16]
 
 
+def myumbc_food_events(scraper: Any, url: str, events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Food events from a myUMBC page. Everything on the Free Food page counts,
+    since myUMBC filed it there, even when its text names no food."""
+    if not url.rstrip("/").endswith("/free-food"):
+        return scraper.filter_food_events(events)
+    for ev in events:
+        text = f"{ev.get('title', '')} {ev.get('description', '')}"
+        ev["food_keyword"] = scraper.detector.get_matched_item(text) or "Free food"
+    return events
+
+
 def source_summary(name: str, events: List[Dict[str, Any]], places: bool = True) -> str:
     """One log line per source, so a scraper that breaks (0 events) or stops finding
     places shows up in the GitHub Actions log instead of failing quietly."""
@@ -595,7 +606,7 @@ def main():
             print(f"  {source_summary('myUMBC ' + url.split('my.umbc.edu', 1)[-1], all_from_page)}")
             if url == "https://my.umbc.edu/events":
                 myumbc_cached_events = all_from_page
-            food_events = scraper.filter_food_events(all_from_page)
+            food_events = myumbc_food_events(scraper, url, all_from_page)
         except Exception as e:
             print(f"  [ERROR] myUMBC scraper ({url}) failed: {e}")
             continue
