@@ -1,4 +1,6 @@
-// Tests for the date, calendar and link helpers in frontend/script.js.
+// Tests for the calendar, link and Saved helpers in frontend/script.js. The
+// date, food and place work runs on the server now (tests/events-core.test.mjs);
+// these tests feed script.js what the API sends.
 // Run with `npm test` (or `node --test tests/`). No packages needed.
 //
 // script.js is a browser file wrapped in one function, so it is loaded here in a
@@ -11,6 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { processEvents } from '../api/_lib/events-core.mjs';
 
 const SOURCE = readFileSync(new URL('../frontend/script.js', import.meta.url), 'utf8');
 
@@ -65,69 +68,10 @@ function loadApp(nowIso) {
 const at = (d) => (d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : null);
 
 const DEC_17 = '2026-12-17T12:00:00-05:00';
-const JAN_5 = '2027-01-05T12:00:00-05:00';
 
-test('parseEventDate: month-name dates, with and without a year', () => {
-  const { parseEventDate } = loadApp(DEC_17);
-  const cases = [
-    ['Jan 20 6 PM', '2027-01-20 18:00', '2027-01-20 19:00', true], // next January, not last
-    ['Nov 20', '2026-11-20 00:00', '2026-11-20 01:00', false],
-    ['Oct 12, 2026 12:00 PM - 1:30 PM', '2026-10-12 12:00', '2026-10-12 13:30', true],
-    ['Sept 5 3pm', '2026-09-05 15:00', '2026-09-05 16:00', true],
-    ['Dec 13 6 - 8 PM', '2026-12-13 18:00', '2026-12-13 20:00', true],
-    ['Dec 18 11 - 1 PM', '2026-12-18 11:00', '2026-12-18 13:00', true],
-    ['Dec 12 9 PM - 1 AM', '2026-12-12 21:00', '2026-12-13 01:00', true],
-    ['Dec 12 - 8 PM', '2026-12-12 20:00', '2026-12-12 21:00', true], // the 12 is the day, not an hour
-    ['Dec 19 7 PM to 9 PM', '2026-12-19 19:00', '2026-12-19 21:00', true],
-    ['Dec 19 doors 7 PM, show 6 PM', '2026-12-19 19:00', '2026-12-19 20:00', true],
-  ];
-  for (const [raw, start, end, timed] of cases) {
-    const p = parseEventDate(raw);
-    assert.equal(at(p.start), start, `${raw} start`);
-    assert.equal(at(p.end), end, `${raw} end`);
-    assert.equal(p.timed, timed, `${raw} timed`);
-    assert.equal(p.kind, 'one_time', `${raw} kind`);
-  }
-});
-
-test('parseEventDate: a year-less December date read in January is last December', () => {
-  const { parseEventDate } = loadApp(JAN_5);
-  assert.equal(at(parseEventDate('Dec 18').start), '2026-12-18 00:00');
-  assert.equal(at(parseEventDate('Feb 2 5 PM').start), '2027-02-02 17:00');
-});
-
-test('parseEventDate: slash and ISO dates', () => {
-  const { parseEventDate } = loadApp(DEC_17);
-  const cases = [
-    ['12/10/2026', '2026-12-10 09:00', '2026-12-10 10:00', false],
-    ['12/10/26', '2026-12-10 09:00', '2026-12-10 10:00', false],
-    ['1/5/99', '1999-01-05 09:00', '1999-01-05 10:00', false],
-    ['12/12/2026 6 PM', '2026-12-12 18:00', '2026-12-12 19:00', true],
-    ['12/12/2026 2:15 PM - 3:45 PM', '2026-12-12 14:15', '2026-12-12 15:45', true],
-    ['2026-12-18', '2026-12-18 09:00', '2026-12-18 10:00', false], // a local day, not UTC midnight
-    ['2026-12-18T18:00:00-05:00', '2026-12-18 18:00', '2026-12-18 19:00', true],
-  ];
-  for (const [raw, start, end, timed] of cases) {
-    const p = parseEventDate(raw);
-    assert.equal(at(p.start), start, `${raw} start`);
-    assert.equal(at(p.end), end, `${raw} end`);
-    assert.equal(p.timed, timed, `${raw} timed`);
-  }
-});
-
-test('parseEventDate: weekly, ongoing and empty dates', () => {
-  const { parseEventDate } = loadApp(DEC_17);
-  const weekly = parseEventDate('Every Monday and Sunday 5 PM');
-  assert.equal(weekly.kind, 'recurring');
-  assert.equal(weekly.start, null);
-  assert.deepEqual([...weekly.weekdays].sort(), [0, 1]);
-  assert.deepEqual([...parseEventDate('Every Thursday 2:15 PM - 2:45 PM').weekdays], [4]);
-  for (const raw of ['Ongoing', 'TBA', 'Check RAC website', '', null, 'sometime soon']) {
-    const p = parseEventDate(raw);
-    assert.equal(p.kind, 'ongoing', String(raw));
-    assert.equal(p.start, null, String(raw));
-  }
-});
+// Supabase rows as the page gets them: through the API's processing and JSON,
+// then read back by script.js.
+const fromApi = (app, rows) => app.eventsFromWire(JSON.parse(JSON.stringify(processEvents(rows, new Date(DEC_17)))));
 
 test('localIsoDate uses the local calendar day', () => {
   const { localIsoDate } = loadApp(DEC_17);
@@ -170,12 +114,12 @@ test('icsFold keeps every line within 75 bytes without splitting a character', (
 });
 
 test('buildIcs makes a valid calendar file', () => {
-  const { buildIcs, normalizeEvent } = loadApp(DEC_17);
-  const food = normalizeEvent({
+  const app = loadApp(DEC_17);
+  const { buildIcs } = app;
+  const [food, deadline] = fromApi(app, [{
     id: 'ev_food', category: 'food_event', title: "Pizza, Wings & Dean's List; party",
     date: 'Dec 18 6 - 8 PM', description: 'Line one\nLine two', link: 'javascript:alert(1)',
-  });
-  const deadline = normalizeEvent({ id: 'ev_dl', category: 'important_date', title: 'Grades due', date: '12/20/2026' });
+  }, { id: 'ev_dl', category: 'important_date', title: 'Grades due', date: '12/20/2026' }]);
   const ics = buildIcs([food, deadline], new Date('2026-12-17T17:00:00Z'));
 
   assert.ok(ics.startsWith('BEGIN:VCALENDAR\r\n'));
@@ -194,122 +138,28 @@ test('buildIcs makes a valid calendar file', () => {
   assert.ok(ics.includes('DTEND;VALUE=DATE:20261221'));
 });
 
-test('extractLocation finds campus buildings', () => {
-  const { extractLocation } = loadApp(DEC_17);
-  assert.equal(extractLocation('anything', '  Commons 331 '), 'Commons 331');
-  assert.equal(extractLocation('Join us in the Skylight Room for pizza'), 'Skylight Room');
-  assert.equal(extractLocation('Talk in ITE 104'), 'ITE 104');
-  assert.equal(extractLocation('Meet at the RAC'), 'RAC');
-  assert.equal(extractLocation('No place here'), 'Location not listed');
-  assert.equal(extractLocation(''), 'Location not listed');
-});
-
-test('extractLocation stops at the words after a room', () => {
-  const { extractLocation } = loadApp(DEC_17);
-  assert.equal(extractLocation('University Center: Ballroom for pizza'), 'University Center: Ballroom');
-  assert.equal(extractLocation('Commons: 331 from 7 PM'), 'Commons: 331');
-  assert.equal(extractLocation('UC: 312 7 PM to 9 PM'), 'UC: 312');
-  assert.equal(extractLocation('In the Commons: Skylight Room and Fireside Lounge'), 'The Commons: Skylight Room');
-  assert.equal(extractLocation('Commons: Main Street Cafe Area Downstairs Lounge'), 'Commons: Main Street Cafe Area');
-  assert.equal(extractLocation('Stop by the RAC, then grab food'), 'RAC');
-  // A time after a building is not a room number.
-  assert.equal(extractLocation('ITE 230pm session'), 'ITE');
-  assert.equal(extractLocation('Engineering 2026 kickoff'), 'Engineering');
-});
-
-test('areaOf groups locations by building for the Near filter', () => {
-  const { areaOf } = loadApp(DEC_17);
-  const cases = [
-    ['The Commons 331', 'The Commons'], ['Skylight Room', 'The Commons'],
-    ['University Center 312', 'University Center'], ['UC Ballroom', 'University Center'],
-    ['Retriever Activities Center', 'RAC'], ['RAC Main Gym', 'RAC'],
-    ['AOK Library Gallery', 'Library'], ['Albin O. Kuhn Library, 7th floor', 'Library'],
-    ['ITE 104', 'ITE'], ['Information Technology and Engineering 233', 'ITE'],
-    ['Engineering 023', 'Engineering'],
-    ['Chesapeake Employers Insurance Arena', 'Event Center'], ['Chesapeake Hall lobby', 'Residence halls'],
-    ['Performing Arts and Humanities Building 216', 'Performing Arts'],
-    ['Fine Arts Recital Hall', 'Fine Arts'], ['Public Policy 105', 'Public Policy'],
-    ['ILSB 233', 'ILSB'], ['Math & Psychology 101', 'Math & Psychology'],
-    ['Meyerhoff Chemistry 030', 'Sciences'], ['Sondheim 207', 'Sondheim'], ['Sherman Hall', 'Sherman'],
-    ['Lecture Hall 5', 'Lecture halls'], ['Patapsco Hall', 'Residence halls'],
-    ['Zoom', 'Online'], ['Online (Webex)', 'Online'], ['Commons 331 or Zoom', 'The Commons'],
-    ['Baltimore Inner Harbor', 'Somewhere else'], ['Cafe on campus', 'Somewhere else'],
-    ['UMBC Campus', 'Not listed'], ['Location not listed', 'Not listed'], ['', 'Not listed'], ['TBA', 'Not listed'],
-    ['Stem & Vine', 'Somewhere else'],
-  ];
-  for (const [loc, area] of cases) assert.equal(areaOf(loc), area, loc);
-  // "uc" and "rac" inside ordinary words are not the buildings.
-  assert.equal(areaOf('Educators lounge, Rachel Carson room'), 'Somewhere else');
-  // Away games from the athletics feed name the other school's town and state.
-  assert.equal(areaOf('UC Davis Activities and Recreation Center, Davis, CA'), 'Somewhere else');
-  assert.equal(areaOf('Chesapeake Employers Insurance Arena, Catonsville, MD'), 'Event Center');
-  assert.equal(areaOf('Agganis Arena, Boston, MA'), 'Somewhere else');
-  // Places from umbc.edu's calendar feed.
-  assert.equal(areaOf('UMBC Main Campus'), 'Not listed');
-  assert.equal(areaOf('Main Campus'), 'Not listed');
-  assert.equal(areaOf('Earl and Darielle Linehan Concert Hall'), 'Performing Arts');
-  assert.equal(areaOf('Black Box Theatre'), 'Performing Arts');
-  assert.equal(areaOf('Center for Art, Design, and Visual Culture (CADVC)'), 'Fine Arts');
-  assert.equal(areaOf('Library and Gallery, Albin O. Kuhn : 105'), 'Library');
-  assert.equal(areaOf('Hippodrome Theatre, Baltimore, MD'), 'Somewhere else');
-});
-
-test('a "Location:" line from the scraper is the place, and is cut from the description', () => {
-  const { extractLocation, stripLocationPrefix, normalizeEvent } = loadApp(DEC_17);
-  assert.equal(extractLocation('Location: Stem & Vine \u2014 Feast of the Seven Fishes. Tickets from $85.00'), 'Stem & Vine');
-  assert.equal(extractLocation('Location: Fine Arts Recital Hall'), 'Fine Arts Recital Hall');
-  assert.equal(extractLocation('Location: Commons - 331 \u2014 Free pizza'), 'Commons - 331');
-  // Without the line, the old building search still works.
-  assert.equal(extractLocation('Free pizza in the Skylight Room'), 'Skylight Room');
-  assert.equal(stripLocationPrefix('Location: Stem & Vine \u2014 Feast. Tickets from $85.00'), 'Feast. Tickets from $85.00');
-  assert.equal(stripLocationPrefix('Location: Fine Arts Recital Hall'), '');
-  assert.equal(stripLocationPrefix('No line here'), 'No line here');
-
-  const paid = normalizeEvent({ id: 'a', title: 'Feast', description: 'Location: Stem & Vine \u2014 Feast. Tickets from $85.00', source: 'Eventbrite' });
-  assert.equal(paid.location, 'Stem & Vine');
-  assert.equal(paid.location_known, true);
-  assert.equal(paid.area, 'Somewhere else');
-  assert.equal(paid.description, 'Feast. Tickets from $85.00');
-
-  const unknown = normalizeEvent({ id: 'b', title: 'Feast of the Seven Fishes Pairing Dinner', description: 'Feast of the Seven Fishes Pairing Dinner', source: 'Eventbrite' });
-  assert.equal(unknown.location, 'Location not listed');
-  assert.equal(unknown.location_known, false);
-  assert.equal(unknown.area, 'Not listed');
-});
-
 test('calendar files leave out a location the source never gave', () => {
-  const { normalizeEvent, buildIcs } = loadApp(DEC_17);
-  const unknown = normalizeEvent({ id: 'b', title: 'Dinner', description: 'Dinner', date: 'December 18, 2026 7 PM - 8 PM' });
+  const app = loadApp(DEC_17);
+  const { buildIcs } = app;
+  const [unknown, known] = fromApi(app, [
+    { id: 'b', title: 'Dinner', description: 'Dinner', date: 'December 18, 2026 7 PM - 8 PM' },
+    { id: 'c', title: 'Supper', description: 'Location: The Commons 331', date: 'December 18, 2026 7 PM - 8 PM' },
+  ]);
   assert.ok(!buildIcs([unknown]).includes('LOCATION:'));
-  const known = normalizeEvent({ id: 'c', title: 'Dinner', description: 'Location: The Commons 331', date: 'December 18, 2026 7 PM - 8 PM' });
   assert.ok(buildIcs([known]).includes('LOCATION:The Commons 331'));
 });
 
-test('extractFoodItems names real food words only', () => {
-  const { extractFoodItems } = loadApp(DEC_17);
-  assert.deepEqual([...extractFoodItems('Free pizza and cookies after the talk', '')].sort(), ['Cookies', 'Pizza']);
-  assert.deepEqual([...extractFoodItems('Bubble tea social', '')], ['Tea']);
-  assert.deepEqual([...extractFoodItems('Fresh produce giveaway', '')], ['Produce']);
-  assert.deepEqual([...extractFoodItems('Donuts with the dean', '')], ['Donuts']);
-  // Food words hidden inside other words are not food.
-  for (const text of [
-    'Team meeting in the Steam lab', 'Theatre production auditions', 'Students will produce a short film',
-    'Sodality fall gathering', 'Tacoma alumni call', 'Instead of class, a teaching workshop',
-  ]) {
-    assert.deepEqual([...extractFoodItems(text, '')], [], text);
-  }
-  // With nothing found, the scraper's keyword is used.
-  assert.deepEqual([...extractFoodItems('Come hang out', 'Free food')], ['Free food']);
-});
-
 test('the Saved badge counts only saved events the Saved tab shows', () => {
-  const { normalizeEvent, savedBadgeCount, isUpcoming } = loadApp(DEC_17);
-  const yesterday = normalizeEvent({ id: 'past', title: 'Wellbeing lunch', description: 'Lunch', date: 'December 16, 2026 12 PM - 1 PM' });
-  const earlierToday = normalizeEvent({ id: 'today', title: 'Breakfast', description: 'Breakfast', date: 'December 17, 2026 9 AM - 10 AM' });
-  const tomorrow = normalizeEvent({ id: 'next', title: 'Pizza night', description: 'Pizza', date: 'December 18, 2026 6 PM - 8 PM' });
-  const weekly = normalizeEvent({ id: 'weekly', title: 'Tea time', description: 'Tea', date: 'Every Thursday' });
-  const unsaved = normalizeEvent({ id: 'other', title: 'Talk', description: 'Talk', date: 'December 19, 2026 1 PM' });
-  const events = [yesterday, earlierToday, tomorrow, weekly, unsaved];
+  const app = loadApp(DEC_17);
+  const { savedBadgeCount, isUpcoming } = app;
+  const events = fromApi(app, [
+    { id: 'past', title: 'Wellbeing lunch', description: 'Lunch', date: 'December 16, 2026 12 PM - 1 PM' },
+    { id: 'today', title: 'Breakfast', description: 'Breakfast', date: 'December 17, 2026 9 AM - 10 AM' },
+    { id: 'next', title: 'Pizza night', description: 'Pizza', date: 'December 18, 2026 6 PM - 8 PM' },
+    { id: 'weekly', title: 'Tea time', description: 'Tea', date: 'Every Thursday' },
+    { id: 'other', title: 'Talk', description: 'Talk', date: 'December 19, 2026 1 PM' },
+  ]);
+  const [yesterday, earlierToday, , weekly] = events;
 
   assert.equal(isUpcoming(yesterday), false);
   assert.equal(isUpcoming(earlierToday), true); // still listed until the day is over
@@ -319,4 +169,20 @@ test('the Saved badge counts only saved events the Saved tab shows', () => {
   const saved = new Set(['past', 'today', 'next', 'weekly', 'gone']);
   assert.equal(savedBadgeCount(events, saved), 3);
   assert.equal(savedBadgeCount(events, new Set()), 0);
+});
+
+test('events from the API, or from the offline copy, get real dates back', () => {
+  const app = loadApp(DEC_17);
+  const [timed, weekly] = fromApi(app, [
+    { id: 'a', title: 'Pizza', date: 'Dec 18, 2026 6 PM - 8 PM' },
+    { id: 'w', title: 'Tea', date: 'Every Thursday' },
+  ]);
+  assert.equal(at(timed.start), '2026-12-18 18:00');
+  assert.equal(at(timed.end), '2026-12-18 20:00');
+  assert.equal(weekly.start, null);
+  // Bad rows are skipped, and an unreadable date is left empty.
+  const odd = app.eventsFromWire([null, 'x', { title: 'no id' }, { id: 'z', start: 'not a date' }]);
+  assert.equal(odd.length, 1);
+  assert.equal(odd[0].start, null);
+  assert.equal(app.eventsFromWire(undefined).length, 0);
 });

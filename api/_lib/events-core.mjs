@@ -1,0 +1,468 @@
+// The heavy event work, done once on the server instead of in every browser:
+// reading the date text into real start and end times, finding food words,
+// working out the place and building, and merging duplicate events.
+//
+// api/events.js runs this on the rows it reads from Supabase, and Vercel's CDN
+// keeps the answer for a minute, so it runs about once a minute, not once per
+// visitor. The browser only filters, counts and draws what it gets.
+//
+// Dates on the source pages are UMBC's local time, so they are read in
+// America/New_York whatever time zone the server runs in, and sent as exact
+// moments (ISO text in UTC). Each browser then shows them in its own zone.
+//
+// The folder starts with "_" so Vercel does not turn this file into an endpoint.
+
+export const TIME_ZONE = 'America/New_York';
+export const DEFAULT_EVENT_LINK = 'https://my.umbc.edu';
+const HOUR = 3600000;
+const DAY = 86400000;
+
+// --- Time zone helpers ---
+
+const ZONE_PARTS = new Intl.DateTimeFormat('en-US', {
+  timeZone: TIME_ZONE,
+  hourCycle: 'h23',
+  year: 'numeric', month: 'numeric', day: 'numeric',
+  hour: 'numeric', minute: 'numeric', second: 'numeric',
+});
+
+// The wall clock in UMBC's zone at moment t: { y, mo (0-11), d, h, mi, s }.
+export function zoneParts(t) {
+  const p = {};
+  for (const { type, value } of ZONE_PARTS.formatToParts(new Date(t))) p[type] = +value;
+  return { y: p.year, mo: p.month - 1, d: p.day, h: p.hour % 24, mi: p.minute, s: p.second };
+}
+
+// How far UMBC's clock is ahead of UTC at moment t, in ms (negative in the US).
+function zoneOffset(t) {
+  const p = zoneParts(t);
+  return Date.UTC(p.y, p.mo, p.d, p.h, p.mi, p.s) - Math.floor(t / 1000) * 1000;
+}
+
+// The moment that UMBC's clock reads y-mo-d h:mi. Out-of-range values roll over
+// like they do in new Date(y, mo, d, h, mi), so day + 1 is the next day.
+export function zonedDate(y, mo, d, h = 0, mi = 0) {
+  const wall = Date.UTC(y, mo, d, h, mi);
+  let t = wall - zoneOffset(wall);
+  // A second pass settles dates near a daylight saving change.
+  t = wall - zoneOffset(t);
+  return new Date(t);
+}
+
+// --- Food words, places and buildings ---
+
+// Food tags shown on a row and used by "Free food only". Whole words only, so
+// "team", "steam", "production" or "Sodality" don't turn into Tea, Produce or Soda.
+const FOOD_KEYWORDS_MAP = [
+  ['Pizza', /\bpizzas?\b/], ['Cookies', /\bcookies?\b/], ['Coffee', /\bcoffee\b/],
+  ['Tea', /\bteas?\b/], ['Bagels', /\bbagels?\b/], ['Tacos', /\btacos?\b/],
+  ['Pancakes', /\bpancakes?\b/], ['Popcorn', /\bpopcorn\b/], ['Candy', /\b(?:candy|candies)\b/],
+  ['Donuts', /\b(?:donuts?|doughnuts?)\b/], ['Soda', /\bsodas?\b/], ['Snacks', /\bsnacks?\b/],
+  ['Groceries', /\b(?:groceries|grocery)\b/],
+  // "produce" is also a verb ("students will produce a film"), so only the food kind counts.
+  ['Produce', /\b(?:fresh\s+produce|produce\s+(?:giveaway|distribution|market|stand|pantry|box(?:es)?))\b/],
+  ['Lunch', /\blunch(?:es)?\b/], ['Breakfast', /\bbreakfasts?\b/], ['Samosa', /\bsamosas?\b/],
+  ['Burrito', /\bburritos?\b/], ['Ice cream', /\bice\s+cream\b/], ['Bbq', /\b(?:bbq|barbecue)\b/],
+  ['Refreshments', /\brefreshments?\b/],
+];
+
+export function extractFoodItems(text, keyword) {
+  const found = [];
+  const combined = `${keyword || ''} ${text || ''}`.toLowerCase();
+  for (const [label, pattern] of FOOD_KEYWORDS_MAP) {
+    if (pattern.test(combined)) found.push(label);
+  }
+  if (found.length === 0 && keyword) {
+    found.push(keyword.charAt(0).toUpperCase() + keyword.slice(1));
+  }
+  return found;
+}
+
+// Campus places that event text names when the source gives no location. A
+// place may carry a room after a colon ("Commons: Skylight Room") or a
+// 3-digit room number ("ITE 104").
+const LOCATION_PLACES = [
+  'The Commons', 'Commons', 'University Center', 'UC', 'Retriever Activities Center', 'RAC',
+  'AOK Library', 'ITE', 'Fine Arts', 'Engineering', 'Public Policy', 'ILSB', 'Meyerhoff',
+  'Sondheim', 'Sherman', 'Lecture Hall \\d+', 'Skylight Room', 'Fireside Lounge', 'Flat Tuesday',
+];
+const LOCATION_REGEX = new RegExp(
+  `\\b(?:${LOCATION_PLACES.join('|')})(?:\\s*:\\s*[A-Za-z0-9 ]+|\\s+\\d{3}[A-Za-z]?\\b(?!\\s*[ap]\\.?m\\b))?\\b`,
+  'i'
+);
+// Words that end a room name taken from free text, so "Commons: Ballroom for
+// pizza" stops at "for", and "UC: 312 7 PM" stops before the time.
+const LOCATION_STOP_WORDS = new Set([
+  'for', 'to', 'at', 'on', 'with', 'from', 'and', 'or', 'in', 'by', 'during', 'until', 'till',
+  'after', 'before', 'about', 'starting', 'is', 'are', 'will', 'join', 'free', 'come', 'stop',
+  'am', 'pm', 'noon', 'today', 'tomorrow', 'tonight', 'this', 'next', 'every',
+  'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+]);
+
+// Shown when neither the source nor the description says where an event is.
+// (It used to say "UMBC Campus", which looked like a real place, even for
+// Eventbrite and Meetup events off campus.)
+export const LOCATION_UNKNOWN = 'Location not listed';
+
+// The scraper starts a description with "Location: <place> — " when the
+// source names a place (Localist venues, Eventbrite venues).
+const LOCATION_PREFIX = /^\s*Location:\s*([^\n]+?)\s*(?:\s[\u2014\u2013]\s+|\n|$)/;
+
+// The description without that "Location: <place> — " line, for showing.
+export function stripLocationPrefix(text) {
+  const m = (text || '').match(LOCATION_PREFIX);
+  return m ? text.slice(m[0].length).trim() : (text || '');
+}
+
+export function extractLocation(text, rawLocation) {
+  if (rawLocation && rawLocation.trim()) return rawLocation.trim();
+  if (!text) return LOCATION_UNKNOWN;
+  const named = text.match(LOCATION_PREFIX);
+  if (named && named[1].trim()) return named[1].trim().slice(0, 80);
+  const locMatch = text.match(LOCATION_REGEX);
+  if (!locMatch) return LOCATION_UNKNOWN;
+  const found = locMatch[0].replace(/\s+/g, ' ').trim().replace(/^the\b/i, 'The');
+  const colon = found.indexOf(':');
+  if (colon === -1) return found.slice(0, 45);
+  const place = found.slice(0, colon).trim();
+  const words = found.slice(colon + 1).trim().split(' ');
+  const room = [];
+  for (let i = 0; i < words.length && room.length < 4; i++) {
+    const w = words[i];
+    const next = (words[i + 1] || '').toLowerCase();
+    if (LOCATION_STOP_WORDS.has(w.toLowerCase())) break;
+    // A number followed by AM/PM is a time, not a room.
+    if (/^\d{1,2}$/.test(w) && (next === 'am' || next === 'pm')) break;
+    room.push(w);
+  }
+  return (room.length ? `${place}: ${room.join(' ')}` : place).slice(0, 45);
+}
+
+// The building or area an event is in, for the "Near" filter. Reads the
+// location text (the source's own field, or what extractLocation found).
+// Order matters: the Event Center (Chesapeake Employers arena) comes before
+// the Chesapeake residence hall, and Online comes last.
+const AREA_RULES = [
+  ['The Commons', /\b(the )?commons\b|\bskylight room\b|\bfireside lounge\b|\bflat tuesday\b/i],
+  ['University Center', /\b([Uu]niversity [Cc]enter|UC)\b/],
+  ['RAC', /\b([Rr]etriever [Aa]ctivities [Cc]enter|RAC)\b/],
+  ['Library', /\b(aok|albin o\.? kuhn)\b|\blibrary\b/i],
+  ['Event Center', /\b(event center|events center|chesapeake employers)/i],
+  ['ITE', /\bITE\b|\binformation technology (and|&) engineering\b/i],
+  ['Engineering', /\bengineering\b|\bENGR\b/i],
+  ['Performing Arts', /\bperforming arts\b|\bPAHB\b|\bproscenium\b|\blinehan concert hall\b|\bblack box theat(re|er)\b/i],
+  ['Fine Arts', /\bfine arts\b|\bCADVC\b|\bcenter for art,? design,? and visual culture\b/i],
+  ['Public Policy', /\bpublic policy\b/i],
+  ['ILSB', /\bILSB\b|\binterdisciplinary life sciences\b/i],
+  ['Math & Psychology', /\bmath(ematics)?\s*(&|and)?\s*psych(ology)?\b/i],
+  ['Sciences', /\b(biological sciences|biology|chemistry|physics|meyerhoff)\b/i],
+  ['Sondheim', /\bsondheim\b/i],
+  ['Sherman', /\bsherman\b/i],
+  ['Lecture halls', /\blecture hall\b/i],
+  ['Residence halls', /\b(potomac|patapsco|chesapeake|susquehanna|erickson|harbor hall|walker avenue|west hill|hillside apartments|terrace apartments|true grits?|residence hall|residential life)\b/i],
+  // Last, so a hybrid "Commons 331 or Zoom" counts as the Commons.
+  ['Online', /\b(online|virtual(ly)?|zoom|webex|teams meeting|livestream)\b/i],
+];
+export const AREA_OTHER = 'Somewhere else';
+export const AREA_NONE = 'Not listed';
+
+export function areaOf(location) {
+  const loc = (location || '').trim();
+  // "UMBC Main Campus" (umbc.edu's calendar) names no building either.
+  if (!loc || loc === LOCATION_UNKNOWN || /^((umbc )?(main )?campus|umbc|tba|tbd)$/i.test(loc)) return AREA_NONE;
+  // A place ending in another state ("Agganis Arena, Boston, MA") is an away game
+  // or a trip, not a campus building, even if a word matches (UC Davis, Chesapeake).
+  if (/,\s*(?!MD\b)[A-Z]{2}\s*$/.test(loc)) return AREA_OTHER;
+  for (const [label, pattern] of AREA_RULES) {
+    if (pattern.test(loc)) return label;
+  }
+  return AREA_OTHER;
+}
+
+// The string with one regex match cut out (used to drop the date before reading times).
+function withoutMatch(s, m) {
+  return `${s.slice(0, m.index)} ${s.slice(m.index + m[0].length)}`;
+}
+
+function to24h(h, m, ap) {
+  let hrs = h;
+  if (ap === 'pm' && hrs < 12) hrs += 12;
+  if (ap === 'am' && hrs === 12) hrs = 0;
+  return [hrs, m];
+}
+
+// Clock times in a date string, or null when there is no time with AM/PM.
+// A range's first time may leave out AM/PM: "6 - 8 PM" is 6 to 8 PM and
+// "11 - 1 PM" is 11 AM to 1 PM. An end before the start ("9 PM - 1 AM") is on
+// the next day. Returns { start: [h, m], end: [h, m] | null, endNextDay }.
+export function readTimes(s) {
+  const range = s.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|\u2013|\u2014|to|until)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
+  if (range) {
+    const endAp = range[6].toLowerCase();
+    const end = to24h(parseInt(range[4], 10), parseInt(range[5] || '0', 10), endAp);
+    const sh = parseInt(range[1], 10);
+    const sm = parseInt(range[2] || '0', 10);
+    let start;
+    if (range[3]) {
+      start = to24h(sh, sm, range[3].toLowerCase());
+    } else {
+      start = to24h(sh, sm, endAp);
+      // "11 - 1 PM": 11 PM would come after 1 PM, so the start is 11 AM.
+      if (sh <= 12 && start[0] * 60 + start[1] > end[0] * 60 + end[1]) {
+        start = to24h(sh, sm, endAp === 'pm' ? 'am' : 'pm');
+      }
+    }
+    const endNextDay = end[0] * 60 + end[1] <= start[0] * 60 + start[1];
+    return { start, end, endNextDay };
+  }
+  const all = [...s.matchAll(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/gi)];
+  if (!all.length) return null;
+  const toTime = (m) => to24h(parseInt(m[1], 10), parseInt(m[2] || '0', 10), m[3].toLowerCase());
+  const start = toTime(all[0]);
+  let end = all.length > 1 ? toTime(all[1]) : null;
+  // Two unrelated times ("doors 7 PM, show 6 PM") are not a range.
+  if (end && end[0] * 60 + end[1] <= start[0] * 60 + start[1]) end = null;
+  return { start, end, endNextDay: false };
+}
+
+// Text like "2026-12-12 18:00" or "Dec 12, 2026 6 PM" gives no zone, so it is
+// UMBC's wall clock. Text ending in Z, +01:00 or a zone name is an exact moment.
+const HAS_ZONE = /(?:Z|[+-]\d{2}:?\d{2}|\bGMT|\bUTC|\b[ECMP][SD]T)\s*$/i;
+
+// Reads a source's date text. start and end are exact moments (Date) or null.
+// kind is one_time, recurring ("Every Tuesday", with weekdays 0-6) or ongoing.
+// timed is false when the source gave a day but no time (the start is a guess).
+// now decides the year of a date that has none.
+export function parseEventDate(rawDateStr, now = new Date()) {
+  if (!rawDateStr) return { start: null, end: null, kind: 'ongoing', recurrence_text: 'Check website for times' };
+  const s = String(rawDateStr).trim();
+
+  if (/ongoing|tba|check rac/i.test(s)) {
+    return { start: null, end: null, kind: 'ongoing', recurrence_text: s };
+  }
+  if (/every (monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.test(s)) {
+    // Keep the weekdays ("Every Monday and Wednesday" -> [1, 3]) so day filters can match them.
+    const dayIdx = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+    const weekdays = [...new Set([...s.matchAll(/\b(sun|mon|tues|wednes|thurs|fri|satur)day\b/gi)]
+      .map((m) => dayIdx[m[1].toLowerCase().slice(0, 3)]))];
+    return { start: null, end: null, kind: 'recurring', recurrence_text: s, weekdays };
+  }
+
+  const kind = 'one_time';
+  const oneHourLater = (start) => new Date(start.getTime() + HOUR);
+
+  // 1. ISO dates. A bare "2026-12-10" is a day with no time: 9 AM at UMBC.
+  const isoDay = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoDay) {
+    const start = zonedDate(+isoDay[1], +isoDay[2] - 1, +isoDay[3], 9, 0);
+    return { start, end: oneHourLater(start), kind, recurrence_text: null, timed: false };
+  }
+  const isoTry = new Date(s);
+  if (!isNaN(isoTry.getTime()) && s.length > 9 && s.includes('-')) {
+    let start = isoTry;
+    if (!HAS_ZONE.test(s)) {
+      // Date read the text in the server's own zone; read the same clock as UMBC's.
+      start = zonedDate(isoTry.getFullYear(), isoTry.getMonth(), isoTry.getDate(),
+        isoTry.getHours(), isoTry.getMinutes());
+    }
+    return { start, end: oneHourLater(start), kind, recurrence_text: null, timed: /\d:\d/.test(s) };
+  }
+
+  // 2. Format: MM/DD/YYYY or MM/DD/YY
+  const slashMatch = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  if (slashMatch) {
+    const yrRaw = parseInt(slashMatch[3], 10);
+    const yr = yrRaw < 100 ? (yrRaw > 50 ? 1900 + yrRaw : 2000 + yrRaw) : yrRaw;
+    const mo = parseInt(slashMatch[1], 10) - 1;
+    const day = parseInt(slashMatch[2], 10);
+
+    // Times like "2:15 PM", "6 PM" or "6 - 8 PM", read with the date taken out.
+    // With no time, the start is 9 AM.
+    const times = readTimes(withoutMatch(s, slashMatch));
+    const start = times ? zonedDate(yr, mo, day, times.start[0], times.start[1]) : zonedDate(yr, mo, day, 9, 0);
+    const end = times && times.end
+      ? zonedDate(yr, mo, day + (times.endNextDay ? 1 : 0), times.end[0], times.end[1])
+      : oneHourLater(start);
+    return { start, end, kind, recurrence_text: null, timed: Boolean(times) };
+  }
+
+  // 3. Format: Month Name Day, e.g. "Oct 12, 2026 12:00 PM - 1:30 PM"
+  const monthNames = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+  const monthMatch = s.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:,?\s*(\d{4}))?/i);
+  if (monthMatch) {
+    const mo = monthNames[monthMatch[1].toLowerCase().slice(0, 3)];
+    const day = parseInt(monthMatch[2], 10);
+    const today = zoneParts(now.getTime());
+    let yr = monthMatch[3] ? parseInt(monthMatch[3], 10) : today.y;
+    // No year given (e.g. "Jan 20 6 PM"): pick the year that puts the date
+    // closest to today, so in December a January event lands next year
+    // instead of being treated as ~11 months in the past and hidden.
+    if (!monthMatch[3]) {
+      const diff = Date.UTC(yr, mo, day) - Date.UTC(today.y, today.mo, today.d);
+      if (diff < -183 * DAY) yr += 1;
+      else if (diff > 183 * DAY) yr -= 1;
+    }
+
+    // Read times with the date taken out, so the day ("Dec 12 - 8 PM") is never
+    // mistaken for an hour. With no time, the start is midnight.
+    const times = readTimes(withoutMatch(s, monthMatch));
+    const start = times ? zonedDate(yr, mo, day, times.start[0], times.start[1]) : zonedDate(yr, mo, day);
+    const end = times && times.end
+      ? zonedDate(yr, mo, day + (times.endNextDay ? 1 : 0), times.end[0], times.end[1])
+      : oneHourLater(start);
+    return { start, end, kind, recurrence_text: null, timed: Boolean(times) };
+  }
+
+  return { start: null, end: null, kind: 'ongoing', recurrence_text: s };
+}
+
+// One Supabase row as the page uses it, with start and end as Dates.
+export function normalizeEvent(item, now = new Date()) {
+  const rawDate = item.date || item.start_at || '';
+  const dateParsed = parseEventDate(rawDate, now);
+  const textAll = `${item.title || ''} ${item.description || ''}`;
+  const foodItems = extractFoodItems(textAll, item.food_keyword);
+  const location = extractLocation(item.description, item.location);
+
+  return {
+    id: item.id || item.link || String(Math.random()),
+    category: item.category || 'campus_event',
+    source: item.source || 'UMBC Campus',
+    title: item.title || 'Untitled Event',
+    description: stripLocationPrefix(item.description || ''),
+    link: item.link || DEFAULT_EVENT_LINK,
+    location: location,
+    location_known: location !== LOCATION_UNKNOWN,
+    area: areaOf(location),
+    food_keyword: item.food_keyword || (foodItems.length ? foodItems[0] : ''),
+    food_items: foodItems,
+    start: dateParsed.start,
+    end: dateParsed.end,
+    kind: dateParsed.kind,
+    recurrence_text: dateParsed.recurrence_text,
+    // false when the source gave a day but no time (the 9 AM / midnight start is a guess)
+    timed: Boolean(dateParsed.timed),
+    weekdays: dateParsed.weekdays || null,
+    event_type: item.event_type || (item.category === 'important_date' ? 'Deadline' : 'Campus Event'),
+  };
+}
+
+function isMy3Host(urlStr) {
+  if (!urlStr || typeof urlStr !== 'string') return false;
+  try {
+    return new URL(urlStr, DEFAULT_EVENT_LINK).hostname.toLowerCase() === 'my3.my.umbc.edu';
+  } catch {
+    return false;
+  }
+}
+
+// Merges events that two sources (or two scrapes) listed twice, keeping the
+// richest copy and the other copy's id and link in alt_keys.
+export function deduplicateEvents(events) {
+  const groups = new Map();
+
+  for (const ev of events) {
+    if (!ev) continue;
+    const rawLink = (ev.link || ev.id || '').trim();
+    const normUrl = rawLink
+      .replace(/^https?:\/\//i, 'https://')
+      .replace(/my3\.my\.umbc\.edu/i, 'my.umbc.edu')
+      .replace(/\/+$/, '')
+      .toLowerCase();
+
+    const cleanTitle = (ev.title || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    let dateKey = '';
+    if (ev.start instanceof Date && !isNaN(ev.start.getTime())) {
+      dateKey = String(ev.start.getTime());
+    } else {
+      dateKey = (ev.recurrence_text || ev.date || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    // Group key: if standard ID match, use canonical ID + date, else use cleanTitle + date
+    let groupKey = `${cleanTitle}||${dateKey}`;
+    const myumbcMatch = normUrl.match(/my\.umbc\.edu\/(?:groups\/[^/]+\/)?events\/(\d+)/i);
+    const localistMatch = normUrl.match(/\/events?\/event\/(\d+)/i) || (ev.id && String(ev.id).match(/^localist:(\d+)/i));
+    if (myumbcMatch) {
+      groupKey = `myumbc:${myumbcMatch[1]}||${dateKey}`;
+    } else if (localistMatch) {
+      groupKey = `localist:${localistMatch[1]}`;
+    }
+
+    if (!groups.has(groupKey)) {
+      groups.set(groupKey, ev);
+    } else {
+      const existing = groups.get(groupKey);
+      // Remember the merged copy's id and link, so a bookmark made on the
+      // old event page, or a shared link, under either one still finds this event.
+      const alt = new Set(existing.alt_keys || []);
+      [ev.id, ev.link, ...(ev.alt_keys || [])].forEach((k) => { if (k && k !== existing.id) alt.add(k); });
+      existing.alt_keys = [...alt];
+      // Merge food items
+      const foodSet = new Set(existing.food_items || []);
+      (ev.food_items || []).forEach((f) => foodSet.add(f));
+      existing.food_items = [...foodSet];
+
+      // Promote category if one is food_event
+      if (ev.category === 'food_event') existing.category = 'food_event';
+
+      // Prefer specific location
+      if (!existing.location_known && ev.location_known) {
+        existing.location = ev.location;
+        existing.location_known = true;
+        existing.area = ev.area;
+      }
+
+      // Prefer richer description
+      if ((ev.description || '').length > (existing.description || '').length) {
+        existing.description = ev.description;
+      }
+
+      // Prefer clean link without my3.
+      if (isMy3Host(existing.link) && !isMy3Host(ev.link)) {
+        existing.link = ev.link;
+      }
+    }
+  }
+
+  return [...groups.values()];
+}
+
+
+// Fields left out of the answer when empty, to keep it small. The page treats a
+// missing field the same as null, "" or [] (it only checks whether they are set).
+// food_keyword is the scraper's own tag, already folded into food_items.
+const DROP_WHEN_EMPTY = new Set(['recurrence_text', 'weekdays', 'alt_keys', 'food_items', 'description']);
+
+// timed and location_known are left out when false, for the same reason.
+const DROP_WHEN_FALSE = new Set(['timed', 'location_known']);
+
+function toWire(ev) {
+  const out = {};
+  for (const [k, v] of Object.entries(ev)) {
+    if (k === 'food_keyword') continue;
+    // "2026-12-18T23:00:00Z": whole minutes, so the milliseconds are dropped.
+    if (v instanceof Date) out[k] = isNaN(v.getTime()) ? null : v.toISOString().replace('.000Z', 'Z');
+    else if (DROP_WHEN_FALSE.has(k) && v === false) continue;
+    else if (DROP_WHEN_EMPTY.has(k) && (v == null || v === '' || (Array.isArray(v) && v.length === 0))) continue;
+    else out[k] = v;
+  }
+  if (out.start === null) delete out.start;
+  if (out.end === null) delete out.end;
+  return out;
+}
+
+// Supabase rows in, the events the page shows out: dates read, food and place
+// found, duplicates merged, start and end as ISO text.
+export function processEvents(rows, now = new Date()) {
+  const list = (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r === 'object');
+  return deduplicateEvents(list.map((r) => normalizeEvent(r, now))).map(toWire);
+}
