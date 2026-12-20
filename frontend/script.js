@@ -172,7 +172,7 @@
 
   // --- Events from the API ---
   // The server reads the dates, finds food words and places, and merges
-  // duplicates (api/_lib/events-core.mjs). Here start and end only turn from
+  // duplicates (api/_lib/events-core.js). Here start and end only turn from
   // ISO text back into Dates. The offline copy is kept in the same shape.
   const AREA_OTHER = 'Somewhere else';
   const AREA_NONE = 'Not listed';
