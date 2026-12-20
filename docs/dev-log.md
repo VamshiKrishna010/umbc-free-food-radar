@@ -262,6 +262,22 @@ Running notes of bugs found and features added by the daily dev runs.
 ### Looked at, nothing to fix
 - SEB's events page says "There is nothing to show at this time", so its 0 is right for now.
 
+## 2026-12-20 (evening)
+
+### Fixed: the Saved badge counted items the Saved tab doesn't show
+- **Bug:** the Saved badge in the nav showed how many ids were stored on the device (`savedEventIds.size`). The Saved tab only lists saved events that are still in the event list and not over. So a saved event that ended yesterday, or one the scraper has since removed, still counted: the badge said 4 while the tab said "3 saved items".
+- **Files:** `frontend/script.js` (new `isUpcoming` and `savedBadgeCount`, nav counts, the Upcoming filter), `frontend/index.html` (script v=17), `tests/frontend.test.mjs`.
+- **Change:** the badge now counts saved events that are in the list and pass the same Upcoming rule the tab uses (an event that finished before today drops off; one earlier today still shows until midnight). The Upcoming filter and the badge share one function, so they can't drift apart again.
+- **Storage:** past saved ids are not deleted from the device. They no longer count anywhere, and keeping them means a past event still shows when you pick its day in the Saved tab's date filter. Deleting ids that are missing from the list would also wipe bookmarks if the API ever answered with a partial list.
+- **How I checked:** new test (saved: one past, one earlier today, one tomorrow, one weekly, one no longer listed; badge counts 3). Loaded the real page in jsdom with 4 saved events, one of them yesterday: old code showed badge 4 and "3 saved items", new code shows 3 and 3. `npm test`: 21 web tests and 58 scraper tests pass.
+
+### Plan: moving more of the code to the server (not started, waiting on what's wanted)
+Today the API (`api/events.js`) only reads the Supabase table and hands every row to the browser. The scraper (`backend/`) already does the heavy work on GitHub: fetching sources, food keywords, categories, merging duplicates, deleting old events. The browser then does the rest:
+- **Runs in the browser now:** reading the date text into real dates (`parseEventDate`, `readTimes`), food words (`extractFoodItems`), place and building (`extractLocation`, `stripLocationPrefix`, `areaOf`), merging duplicates a second time (`deduplicateEvents`), all filters (view, source, Near, search, When), the nav counts, `.ics` and Google Calendar links, and drawing the page.
+- **Could move to the API:** date parsing, food words, place and building, and the duplicate merge, done once per row on the server (or better, in the scraper, saved as columns: start, end, food_items, area). The browser would get clean events and load less code. The nav counts and the search could also come from the API (`/api/events?view=food&when=today&q=pizza`), at the cost of one request per filter change instead of instant filtering.
+- **Must stay in the browser:** saved items (kept on the device; moving them needs accounts or a device id), light/dark theme, what's open on screen, drawing the page, and the time zone the user is in (dates are shown in local time). Offline use from the cached list also needs the browser.
+- **Suggested first step:** move date parsing and food/place tagging into the scraper as saved columns, keep filtering in the browser. That moves most of the logic and the bugs we've fixed this month to one place, without making the site slower.
+
 ## Backlog (ranked, Dec 11 2026 review)
 
 Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first, then features, each roughly in the order I'd do them. Size: tiny (minutes), small (one run), medium (a run or two), large (several runs).
