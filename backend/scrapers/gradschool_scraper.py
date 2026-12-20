@@ -1,7 +1,15 @@
 """Scraper for gradschool.umbc.edu and gsa.umbc.edu - Graduate School and GSA events."""
-from scrapers.base_scraper import BaseScraper
-from typing import List, Dict
+import base64
 import re
+from datetime import date, datetime, timedelta
+from typing import Dict, List, Optional
+from urllib.parse import parse_qs, quote, urlparse
+
+from scrapers import ical
+from scrapers.base_scraper import BaseScraper
+
+GOOGLE_EMBED = re.compile(r"^https://calendar\.google\.com/calendar/(?:u/\d+/)?embed\?")
+CALENDAR_ID = re.compile(r"^[A-Za-z0-9._%+-]+@(?:group\.calendar\.google\.com|gmail\.com|umbc\.edu)$")
 
 
 class GradSchoolScraper(BaseScraper):
@@ -12,9 +20,9 @@ class GradSchoolScraper(BaseScraper):
 
     SOURCES = [
         {
+            # /news-events/ and /events/ are gone (404 since Dec 2026); the home
+            # page embeds a Google Calendar, "Graduate Student Events & Important Dates".
             "urls": [
-                "https://gradschool.umbc.edu/news-events/",
-                "https://gradschool.umbc.edu/events/",
                 "https://gradschool.umbc.edu/",
             ],
             "base": "https://gradschool.umbc.edu",
@@ -44,10 +52,12 @@ class GradSchoolScraper(BaseScraper):
             for url in source["urls"]:
                 try:
                     soup = self.get_soup(url)
-                    events = self._parse_page(soup, source, url)
+                    events = self._parse_page(soup, source, url) + self.google_calendar_events(soup, source["name"], url)
                     for ev in events:
-                        if ev["link"] not in seen:
-                            seen.add(ev["link"])
+                        # Calendar events share the page's link, so the title and date count too.
+                        key = (ev["link"], ev["title"], ev["date"])
+                        if key not in seen:
+                            seen.add(key)
                             all_events.append(ev)
                     fetched = True
                     break  # stop trying URLs once one succeeds
@@ -58,6 +68,56 @@ class GradSchoolScraper(BaseScraper):
                 print(f"  Could not fetch any URL for {source['name']}")
 
         return all_events
+
+    # ---- Embedded Google Calendars ---------------------------------------
+
+    DAYS_AHEAD = 120
+
+    @staticmethod
+    def calendar_ids(soup) -> List[str]:
+        """The calendar IDs in a page's Google Calendar embed (iframe or link).
+
+        Each src= is a calendar ID, or since 2023 that ID in URL-safe base64.
+        """
+        ids = []
+        for tag in soup.find_all(["iframe", "a"]):
+            url = (tag.get("src") or tag.get("href") or "").strip()
+            if not GOOGLE_EMBED.match(url):
+                continue
+            for src in parse_qs(urlparse(url).query).get("src", []):
+                cal = src.strip()
+                if not CALENDAR_ID.match(cal):
+                    try:
+                        cal = base64.urlsafe_b64decode(cal + "=" * (-len(cal) % 4)).decode("utf-8")
+                    except Exception:
+                        continue
+                if CALENDAR_ID.match(cal) and cal not in ids:
+                    ids.append(cal)
+        return ids
+
+    def google_calendar_events(self, soup, source_name: str, page_url: str,
+                               today: Optional[date] = None) -> List[Dict]:
+        """Upcoming events from each public Google Calendar the page embeds."""
+        today = today or datetime.now(ical.LOCAL_TZ).date()
+        events = []
+        for cal in self.calendar_ids(soup):
+            url = f"https://calendar.google.com/calendar/ical/{quote(cal)}/public/basic.ics"
+            try:
+                resp = self.session_get(url)
+            except Exception as e:
+                print(f"  {source_name} calendar: {e}")
+                continue
+            if resp.status_code != 200 or "BEGIN:VCALENDAR" not in resp.text:
+                print(f"  {source_name} calendar: HTTP {resp.status_code} (not public?)")
+                continue
+            events += ical.parse_ical(resp.text, source=source_name, default_link=page_url,
+                                      since=today - timedelta(days=1),
+                                      until=today + timedelta(days=self.DAYS_AHEAD))
+        return events
+
+    def session_get(self, url: str):
+        import requests
+        return requests.get(url, headers=self.headers, timeout=15)
 
     def _parse_page(self, soup, source: dict, page_url: str) -> List[Dict]:
         events = []
