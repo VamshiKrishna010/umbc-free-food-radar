@@ -229,6 +229,39 @@ Running notes of bugs found and features added by the daily dev runs.
 - Biology's events page really is empty for now ("There is nothing to show at this time"), so its 0 is right.
 - Tickets (universitytickets.com) is 0 every run, but the site can't be read from here, so I couldn't tell why. Added as backlog 21.
 
+## 2026-12-20 (afternoon run)
+
+### Fixed: myUMBC's Free Food page gave 0 events (backlog 22)
+- **Bug:** every run logged "[myUMBC /events/free-food] 0 events", though the page lists 10 upcoming free food events (Feb to Apr). A new log line showed why: the page had 13 event links, but on this page the title link sits in `div.title` and there's no heading, so the scraper read the "0" paw counter as the title and threw all 10 away as having no title.
+- **Files:** `backend/scrapers/myumbc_scraper.py`, `backend/main.py` (`myumbc_food_events`), `backend/tests/test_scrapers.py`, `backend/tests/test_core.py`.
+- **Change:** when the event link is inside a `title` box, its own text is the title. The place is read from the box's `location` element and saved as the "Location: ..." line (myUMBC /events had 0 places before, now 5 of 5). Everything on the Free Food page now counts as free food, since myUMBC filed it there, even when its text names no food ("Black History Month Event"); the keyword says "Free food" then. When a page gives 0 events, the log now says how many event links it had and why they were skipped.
+- **How I checked:** tests with a listing built from the log's tag names and the page's text, the old heading layout, and the 0-events log line; ran the scraper twice on GitHub: "[myUMBC /events/free-food] 10 events, 10 with a place".
+
+### Fixed: UMBC Events had no places (backlog 20)
+- **Bug:** umbc.edu's events API refuses the scraper every run, so it fell back to the HTML list: 15 events, none with a place.
+- **Files:** `backend/scrapers/ical.py` (new, shared iCal reader), `backend/scrapers/umbc_events_scraper.py`, `frontend/script.js` (`areaOf`, `AREA_RULES`), `frontend/index.html` (script v=16), tests.
+- **Change:** after the API, the scraper reads the calendar's own iCal export (`umbc.edu/events/list/?ical=1`), then the HTML list as before. The export gives each event's place, start and end time ("Jan 6, 2027 2:00 PM - 3:30 PM"), all-day dates, and the full description. Places are shortened: UMBC's street, town, zip and "United States" are cut ("Main Campus, 1000 Hilltop Circle, ..." becomes "UMBC Main Campus"), "~Read Below~" is cut. On the site, "UMBC Main Campus" counts as no building in Near, Linehan Concert Hall and Black Box Theatre count as Performing Arts, and CADVC as Fine Arts.
+- **Slip, fixed the same hour:** moving the iCal code into its own file also cut the API reader, so one scraper run (20:32 UTC) logged "UMBC Events scraper failed". Put back in 7d3457b, with a new test that runs the whole scrape with only the web requests faked, so that kind of slip now fails the tests.
+- **How I checked:** tests with a feed shaped like the Dec 20 export (escapes, a folded line, all-day, UTC time, a bad link); ran the scraper on GitHub: "[UMBC Events] 22 events, 22 with a place".
+
+### Fixed: SBS e-bill dates gave 0 (backlog 22)
+- **Bug:** the SBS billing page no longer has date tables. It now says e-bills "are due on the 20th of each month" and late fees come on the 25th.
+- **File:** `backend/scrapers/sbs_scraper.py`.
+- **Change:** tables are still read first; without them, the scraper reads that sentence and adds the next 3 due dates (this month's until the 20th passes), with the late fee day in the description.
+- **How I checked:** tests with the page's sentences, a date past the 20th, the old table, and a page without the sentence; scraper run: "[SBS (billing)] 3 events".
+
+### Changed: the Graduate School source reads its Google Calendar (backlog 19)
+- **Bug:** /news-events/ and /events/ are gone (404 every run). The home page embeds a Google Calendar, "Graduate Student Events & Important Dates".
+- **File:** `backend/scrapers/gradschool_scraper.py`.
+- **Change:** the dead pages are no longer asked for. The scraper reads the calendar IDs from the embed and the public iCal feed of each, and keeps events from yesterday to 120 days ahead.
+- **What the run showed:** "4 Google calendars from 1 embeds, 143 events in them, 0 in the next 120 days". So the feeds work, but nothing single-dated is posted for winter or spring yet, or the upcoming ones are repeating events (the reader keeps a repeating event only by its first date). Added as backlog 24.
+
+### Found: Discord alerts fail with 404 (backlog 23)
+- The first run that found new food events (the Free Food page fix) tried 4 Discord alerts, and each got "404 Not Found" from the webhook. A 404 from a Discord webhook means it no longer exists. Alerts won't go out until a new webhook is made in the Discord server and saved as the `DISCORD_WEBHOOK_URL` secret in the repo's Actions settings. Those 4 events are on the site; their alerts won't be sent again.
+
+### Looked at, nothing to fix
+- SEB's events page says "There is nothing to show at this time", so its 0 is right for now.
+
 ## Backlog (ranked, Dec 11 2026 review)
 
 Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first, then features, each roughly in the order I'd do them. Size: tiny (minutes), small (one run), medium (a run or two), large (several runs).
@@ -255,14 +288,18 @@ Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first
 17. **Done Dec 20 (12 of 12 had a place).** ~~Meetup events have no place.~~ The Meetup scraper keeps only the title and date, so those show "Location not listed". Its cards or event pages may name a venue. Small.
 18. **Done Dec 20.** ~~Check the Eventbrite card parsing against the real page.~~ (17 of 20 had a place, 19 paid. Some runs get Eventbrite's "confirm you are human" page and find 0.) Built without seeing today's markup (the site is blocked here). After the next scraper run, look at a few Eventbrite rows: is the place a venue, and do paid events say "Tickets from"? Tiny.
 
-19. **The Graduate School's events pages are gone.** Every run logs 404 for gradschool.umbc.edu/news-events/ and /events/, then reads the home page. Find the new events page, or try the home page first. Tiny.
-20. **umbc.edu's events API returns 0 events** every run, so UMBC Events always falls back to the HTML list. Check whether the API moved or needs other options; the fallback gives less detail. Small.
+19. **Done Dec 20 (afternoon), see 24.** ~~The Graduate School's events pages are gone.~~ Every run logs 404 for gradschool.umbc.edu/news-events/ and /events/, then reads the home page. Find the new events page, or try the home page first. Tiny.
+20. **Done Dec 20 (afternoon): the iCal export is read instead, 22 of 22 with a place.** ~~umbc.edu's events API returns 0 events~~ every run, so UMBC Events always falls back to the HTML list. Check whether the API moved or needs other options; the fallback gives less detail. Small.
 
 21. **Tickets always finds 0 events.** umbctickets.universitytickets.com gives nothing every run. The site may need a different page or may block the scraper; it can't be read from the cloud box. Small.
 
-22. **SEB, SBS and myUMBC's free food page give 0 events.** Seen in the first run with a line for every source (Dec 20). Could be the winter break, or the pages changed. Look at each page. Small.
+22. **Done Dec 20 (afternoon): myUMBC Free Food 10, SBS 3; SEB is really empty for now.** ~~SEB, SBS and myUMBC's free food page give 0 events.~~ Seen in the first run with a line for every source (Dec 20). Could be the winter break, or the pages changed. Look at each page. Small.
 
-**Next up (Dec 20):** 22 (SEB, SBS, myUMBC free food at 0), 20 (umbc.edu events API), 21 (Tickets), 19 (Grad School). Check the Near chip on a real phone. 3 still waits on the Discord invite link. Run `npm test` before every push.
+23. **Discord alerts get 404.** The webhook in the `DISCORD_WEBHOOK_URL` secret no longer exists. Needs a new webhook from you; nothing to change in the code. Tiny.
+
+24. **The Grad School's Google Calendars show nothing upcoming.** 143 events, 0 in the next 120 days. If the upcoming ones repeat (RRULE), the iCal reader needs to list their later dates; check when the spring events are posted. Small.
+
+**Next up (Dec 20, afternoon):** 23 needs a new Discord webhook from you. Then 21 (Tickets), 24 (Grad School repeating events), and places for Career Center, Library, Baltimore Magazine and Patch (all "0 with a place"). Check the Near chip on a real phone. 3 still waits on the Discord invite link. Run `npm test` before every push.
 
 ### Features
 1. **Done Dec 12.** ~~Cache the event list at Vercel's edge.~~ `api/events.js` sends `no-store`, so every visit hits Supabase (several requests once the table passes 1,000 rows). The scraper runs about every half hour, so `s-maxage=60, stale-while-revalidate=300` would make loads faster and cut database calls a lot. Also eases bug 9. Small.
