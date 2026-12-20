@@ -220,6 +220,11 @@ Running notes of bugs found and features added by the daily dev runs.
 ### Changed: every source now has a line in the scraper log
 - myUMBC (both pages), Dining, SEB, SBS and Official Dates had no count line, and the 13 myUMBC groups now share one line that names the groups that gave nothing. A source that quietly breaks is now visible.
 
+### Checked with a scraper run right after the push (Dec 20 02:52 UTC)
+- Athletics: 283 events, 283 with a place. Meetup: 12 events, 12 with a place.
+- Eventbrite: both tries got a page titled "Let's confirm you are human", so Eventbrite is showing the scraper a bot check. That's the site's choice, so I'm not trying to get past it; Eventbrite events come in only on runs where it doesn't ask.
+- The new log lines show more sources at 0: SEB, SBS (billing) and myUMBC's free food page. Added as backlog 22.
+
 ### Looked at, nothing to fix
 - Biology's events page really is empty for now ("There is nothing to show at this time"), so its 0 is right.
 - Tickets (universitytickets.com) is 0 every run, but the site can't be read from here, so I couldn't tell why. Added as backlog 21.
@@ -247,15 +252,17 @@ Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first
 
 15. **Done Dec 17 (evening).** ~~Locations can swallow the words after them.~~ `extractLocation` reads "University Center: Ballroom for pizza" as the location "University Center: Ballroom for pizza" (the part after the colon takes every word up to 45 characters). Only happens when the source gives no location. Fix: stop at a comma, period or words like "for" and "to". Small.
 16. **Done Dec 17 (evening).** ~~A query string makes the event list skip the CDN copy.~~ `/api/events?anything` is cached as a different URL, so each new query string makes the API page through Supabase again. The rate limit now keeps those at 60 a minute per address; the API could also ignore or reject unknown query strings. Small.
-17. **Done Dec 20 (check the next log).** ~~Meetup events have no place.~~ The Meetup scraper keeps only the title and date, so those show "Location not listed". Its cards or event pages may name a venue. Small.
-18. **Done Dec 20.** ~~Check the Eventbrite card parsing against the real page.~~ (17 of 20 had a place, 19 paid; some runs get 0, now retried.) Built without seeing today's markup (the site is blocked here). After the next scraper run, look at a few Eventbrite rows: is the place a venue, and do paid events say "Tickets from"? Tiny.
+17. **Done Dec 20 (12 of 12 had a place).** ~~Meetup events have no place.~~ The Meetup scraper keeps only the title and date, so those show "Location not listed". Its cards or event pages may name a venue. Small.
+18. **Done Dec 20.** ~~Check the Eventbrite card parsing against the real page.~~ (17 of 20 had a place, 19 paid. Some runs get Eventbrite's "confirm you are human" page and find 0.) Built without seeing today's markup (the site is blocked here). After the next scraper run, look at a few Eventbrite rows: is the place a venue, and do paid events say "Tickets from"? Tiny.
 
 19. **The Graduate School's events pages are gone.** Every run logs 404 for gradschool.umbc.edu/news-events/ and /events/, then reads the home page. Find the new events page, or try the home page first. Tiny.
 20. **umbc.edu's events API returns 0 events** every run, so UMBC Events always falls back to the HTML list. Check whether the API moved or needs other options; the fallback gives less detail. Small.
 
 21. **Tickets always finds 0 events.** umbctickets.universitytickets.com gives nothing every run. The site may need a different page or may block the scraper; it can't be read from the cloud box. Small.
 
-**Next up (Dec 20):** read the next scraper log for Meetup and Athletics places and Eventbrite's retry line, then 20 (umbc.edu events API), 21 (Tickets), 19 (Grad School). Check the Near chip on a real phone. 3 still waits on the Discord invite link. Run `npm test` before every push.
+22. **SEB, SBS and myUMBC's free food page give 0 events.** Seen in the first run with a line for every source (Dec 20). Could be the winter break, or the pages changed. Look at each page. Small.
+
+**Next up (Dec 20):** 22 (SEB, SBS, myUMBC free food at 0), 20 (umbc.edu events API), 21 (Tickets), 19 (Grad School). Check the Near chip on a real phone. 3 still waits on the Discord invite link. Run `npm test` before every push.
 
 ### Features
 1. **Done Dec 12.** ~~Cache the event list at Vercel's edge.~~ `api/events.js` sends `no-store`, so every visit hits Supabase (several requests once the table passes 1,000 rows). The scraper runs about every half hour, so `s-maxage=60, stale-while-revalidate=300` would make loads faster and cut database calls a lot. Also eases bug 9. Small.
