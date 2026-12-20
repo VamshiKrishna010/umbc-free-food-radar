@@ -244,6 +244,14 @@ test('areaOf groups locations by building for the Near filter', () => {
   assert.equal(areaOf('UC Davis Activities and Recreation Center, Davis, CA'), 'Somewhere else');
   assert.equal(areaOf('Chesapeake Employers Insurance Arena, Catonsville, MD'), 'Event Center');
   assert.equal(areaOf('Agganis Arena, Boston, MA'), 'Somewhere else');
+  // Places from umbc.edu's calendar feed.
+  assert.equal(areaOf('UMBC Main Campus'), 'Not listed');
+  assert.equal(areaOf('Main Campus'), 'Not listed');
+  assert.equal(areaOf('Earl and Darielle Linehan Concert Hall'), 'Performing Arts');
+  assert.equal(areaOf('Black Box Theatre'), 'Performing Arts');
+  assert.equal(areaOf('Center for Art, Design, and Visual Culture (CADVC)'), 'Fine Arts');
+  assert.equal(areaOf('Library and Gallery, Albin O. Kuhn : 105'), 'Library');
+  assert.equal(areaOf('Hippodrome Theatre, Baltimore, MD'), 'Somewhere else');
 });
 
 test('a "Location:" line from the scraper is the place, and is cut from the description', () => {

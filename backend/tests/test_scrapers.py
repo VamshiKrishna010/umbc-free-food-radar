@@ -87,6 +87,98 @@ class EventbriteCardTest(unittest.TestCase):
         self.assertEqual(describe("Talk", ""), "Talk")
 
 
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class UMBCEventsICalTest(unittest.TestCase):
+    """umbc.edu's REST API gives nothing, so its iCal export is read (backlog 20)."""
+
+    # Shaped like https://umbc.edu/events/list/?ical=1 on Dec 20 2026.
+    ICS = (
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+        "BEGIN:VTIMEZONE\r\nTZID:America/New_York\r\nBEGIN:STANDARD\r\nDTSTART:20261101T060000\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n"
+        "BEGIN:VEVENT\r\n"
+        "DTSTART;TZID=America/New_York:20270106T140000\r\n"
+        "DTEND;TZID=America/New_York:20270106T153000\r\n"
+        "UID:176649-1799244000-1799249400@umbc.edu\r\n"
+        "SUMMARY:Black and Gold Information Session and Campus Tour\r\n"
+        "DESCRIPTION:Join us\\, then tour.\\nPizza provided\\; all welcome.\r\n"
+        "URL:https://umbc.edu/event/black-and-gold-2027-01-06_14-00/\r\n"
+        "LOCATION:Main Campus\\, 1000 Hilltop Circle\\, Baltimore\\, MD\\, 21250\\, United States\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "DTSTART;VALUE=DATE:20270126\r\nDTEND;VALUE=DATE:20270127\r\n"
+        "SUMMARY:Stan VanDerBeek: Machine Art\r\n"
+        "URL:https://umbc.edu/event/machine-art/\r\n"
+        "LOCATION:Albin O. Kuhn Library Gallery\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "DTSTART;TZID=America/New_York:20270116T080000\r\n"
+        "DTEND;TZID=America/New_York:20270116T170000\r\n"
+        "SUMMARY:Call for Volunteers:2027 CNMS Science Olympiad\r\n"
+        "DESCRIPTION:A long line that is fol\r\n ded onto two lines\r\n"
+        "URL:https://umbc.edu/event/olympiad/\r\n"
+        "LOCATION:University Center : ~Read Below~\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "DTSTART:20270307T200000Z\r\n"
+        "SUMMARY:The Rite of Spring\r\n"
+        "URL:https://umbc.edu/event/rite/\r\n"
+        "LOCATION:Earl and Darielle Linehan Concert Hall\\, Catonsville\\, MD\\, 21250\\, United States\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "DTSTART;TZID=America/New_York:20270108T100000\r\n"
+        "SUMMARY:No link here\r\n"
+        "URL:javascript:alert(1)\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.U = _load_real("umbc_events_scraper").UMBCEventsScraper
+
+    def test_reads_times_places_and_text(self):
+        events = self.U.parse_ical(self.ICS)
+        self.assertEqual([e["link"].rsplit("/", 2)[-2] for e in events],
+                         ["black-and-gold-2027-01-06_14-00", "machine-art", "olympiad", "rite"])
+        tour, art, olympiad, rite = events
+        self.assertEqual(tour["date"], "Jan 6, 2027 2:00 PM - 3:30 PM")
+        self.assertEqual(tour["description"], "Location: UMBC Main Campus — Join us, then tour. Pizza provided; all welcome.")
+        self.assertEqual(tour["source"], "UMBC Events")
+        self.assertEqual(art["date"], "Jan 26, 2027")  # all day
+        self.assertEqual(art["description"], "Location: Albin O. Kuhn Library Gallery")
+        self.assertEqual(olympiad["date"], "Jan 16, 2027 8:00 AM - 5:00 PM")
+        self.assertEqual(olympiad["description"], "Location: University Center — A long line that is folded onto two lines")
+        # A UTC time is moved to Eastern time (3 PM EST).
+        self.assertEqual(rite["date"], "Mar 7, 2027 3:00 PM")
+        self.assertEqual(rite["description"], "Location: Earl and Darielle Linehan Concert Hall")
+
+    def test_places(self):
+        clean = self.U.clean_place
+        self.assertEqual(clean("Hippodrome Theatre, 12 N Eutaw St, Baltimore, MD, 21201, United States"),
+                         "Hippodrome Theatre, Baltimore, MD")
+        self.assertEqual(clean("Library and Gallery, Albin O. Kuhn : 105"), "Library and Gallery, Albin O. Kuhn : 105")
+        self.assertEqual(clean("Center for Art, Design, and Visual Culture (CADVC)"),
+                         "Center for Art, Design, and Visual Culture (CADVC)")
+        self.assertEqual(clean("1000 Hilltop Circle, Baltimore, MD, 21250"), "UMBC Main Campus")
+        self.assertEqual(clean(""), "")
+
+    def test_order_api_then_ical_then_html(self):
+        import contextlib
+        import io
+        scraper = self.U()
+        calls = []
+        scraper._scrape_api = lambda: calls.append("api") or []
+        scraper._scrape_ical = lambda: calls.append("ical") or [{"title": "From iCal"}]
+        scraper._scrape_fallback_html = lambda: calls.append("html") or [{"title": "From HTML"}]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(scraper.scrape(), [{"title": "From iCal"}])
+        self.assertEqual(calls, ["api", "ical"])
+        scraper._scrape_ical = lambda: calls.append("ical") or []
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(scraper.scrape(), [{"title": "From HTML"}])
+        self.assertEqual(calls, ["api", "ical", "api", "ical", "html"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -324,6 +416,98 @@ class EventbriteRetryTest(unittest.TestCase):
         self.assertEqual((events, len(calls)), ([], 2))
         self.assertIn("try 1", log)
         self.assertIn("no title", log)
+
+
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class UMBCEventsICalTest(unittest.TestCase):
+    """umbc.edu's REST API gives nothing, so its iCal export is read (backlog 20)."""
+
+    # Shaped like https://umbc.edu/events/list/?ical=1 on Dec 20 2026.
+    ICS = (
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+        "BEGIN:VTIMEZONE\r\nTZID:America/New_York\r\nBEGIN:STANDARD\r\nDTSTART:20261101T060000\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n"
+        "BEGIN:VEVENT\r\n"
+        "DTSTART;TZID=America/New_York:20270106T140000\r\n"
+        "DTEND;TZID=America/New_York:20270106T153000\r\n"
+        "UID:176649-1799244000-1799249400@umbc.edu\r\n"
+        "SUMMARY:Black and Gold Information Session and Campus Tour\r\n"
+        "DESCRIPTION:Join us\\, then tour.\\nPizza provided\\; all welcome.\r\n"
+        "URL:https://umbc.edu/event/black-and-gold-2027-01-06_14-00/\r\n"
+        "LOCATION:Main Campus\\, 1000 Hilltop Circle\\, Baltimore\\, MD\\, 21250\\, United States\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "DTSTART;VALUE=DATE:20270126\r\nDTEND;VALUE=DATE:20270127\r\n"
+        "SUMMARY:Stan VanDerBeek: Machine Art\r\n"
+        "URL:https://umbc.edu/event/machine-art/\r\n"
+        "LOCATION:Albin O. Kuhn Library Gallery\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "DTSTART;TZID=America/New_York:20270116T080000\r\n"
+        "DTEND;TZID=America/New_York:20270116T170000\r\n"
+        "SUMMARY:Call for Volunteers:2027 CNMS Science Olympiad\r\n"
+        "DESCRIPTION:A long line that is fol\r\n ded onto two lines\r\n"
+        "URL:https://umbc.edu/event/olympiad/\r\n"
+        "LOCATION:University Center : ~Read Below~\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "DTSTART:20270307T200000Z\r\n"
+        "SUMMARY:The Rite of Spring\r\n"
+        "URL:https://umbc.edu/event/rite/\r\n"
+        "LOCATION:Earl and Darielle Linehan Concert Hall\\, Catonsville\\, MD\\, 21250\\, United States\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "DTSTART;TZID=America/New_York:20270108T100000\r\n"
+        "SUMMARY:No link here\r\n"
+        "URL:javascript:alert(1)\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.U = _load_real("umbc_events_scraper").UMBCEventsScraper
+
+    def test_reads_times_places_and_text(self):
+        events = self.U.parse_ical(self.ICS)
+        self.assertEqual([e["link"].rsplit("/", 2)[-2] for e in events],
+                         ["black-and-gold-2027-01-06_14-00", "machine-art", "olympiad", "rite"])
+        tour, art, olympiad, rite = events
+        self.assertEqual(tour["date"], "Jan 6, 2027 2:00 PM - 3:30 PM")
+        self.assertEqual(tour["description"], "Location: UMBC Main Campus — Join us, then tour. Pizza provided; all welcome.")
+        self.assertEqual(tour["source"], "UMBC Events")
+        self.assertEqual(art["date"], "Jan 26, 2027")  # all day
+        self.assertEqual(art["description"], "Location: Albin O. Kuhn Library Gallery")
+        self.assertEqual(olympiad["date"], "Jan 16, 2027 8:00 AM - 5:00 PM")
+        self.assertEqual(olympiad["description"], "Location: University Center — A long line that is folded onto two lines")
+        # A UTC time is moved to Eastern time (3 PM EST).
+        self.assertEqual(rite["date"], "Mar 7, 2027 3:00 PM")
+        self.assertEqual(rite["description"], "Location: Earl and Darielle Linehan Concert Hall")
+
+    def test_places(self):
+        clean = self.U.clean_place
+        self.assertEqual(clean("Hippodrome Theatre, 12 N Eutaw St, Baltimore, MD, 21201, United States"),
+                         "Hippodrome Theatre, Baltimore, MD")
+        self.assertEqual(clean("Library and Gallery, Albin O. Kuhn : 105"), "Library and Gallery, Albin O. Kuhn : 105")
+        self.assertEqual(clean("Center for Art, Design, and Visual Culture (CADVC)"),
+                         "Center for Art, Design, and Visual Culture (CADVC)")
+        self.assertEqual(clean("1000 Hilltop Circle, Baltimore, MD, 21250"), "UMBC Main Campus")
+        self.assertEqual(clean(""), "")
+
+    def test_order_api_then_ical_then_html(self):
+        import contextlib
+        import io
+        scraper = self.U()
+        calls = []
+        scraper._scrape_api = lambda: calls.append("api") or []
+        scraper._scrape_ical = lambda: calls.append("ical") or [{"title": "From iCal"}]
+        scraper._scrape_fallback_html = lambda: calls.append("html") or [{"title": "From HTML"}]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(scraper.scrape(), [{"title": "From iCal"}])
+        self.assertEqual(calls, ["api", "ical"])
+        scraper._scrape_ical = lambda: calls.append("ical") or []
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(scraper.scrape(), [{"title": "From HTML"}])
+        self.assertEqual(calls, ["api", "ical", "api", "ical", "html"])
 
 
 if __name__ == "__main__":

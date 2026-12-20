@@ -280,8 +280,8 @@
     ['Event Center', /\b(event center|events center|chesapeake employers)/i],
     ['ITE', /\bITE\b|\binformation technology (and|&) engineering\b/i],
     ['Engineering', /\bengineering\b|\bENGR\b/i],
-    ['Performing Arts', /\bperforming arts\b|\bPAHB\b|\bproscenium\b/i],
-    ['Fine Arts', /\bfine arts\b/i],
+    ['Performing Arts', /\bperforming arts\b|\bPAHB\b|\bproscenium\b|\blinehan concert hall\b|\bblack box theat(re|er)\b/i],
+    ['Fine Arts', /\bfine arts\b|\bCADVC\b|\bcenter for art,? design,? and visual culture\b/i],
     ['Public Policy', /\bpublic policy\b/i],
     ['ILSB', /\bILSB\b|\binterdisciplinary life sciences\b/i],
     ['Math & Psychology', /\bmath(ematics)?\s*(&|and)?\s*psych(ology)?\b/i],
@@ -298,7 +298,8 @@
 
   function areaOf(location) {
     const loc = (location || '').trim();
-    if (!loc || loc === LOCATION_UNKNOWN || /^(umbc( campus)?|tba|tbd|campus)$/i.test(loc)) return AREA_NONE;
+    // "UMBC Main Campus" (umbc.edu's calendar) names no building either.
+    if (!loc || loc === LOCATION_UNKNOWN || /^((umbc )?(main )?campus|umbc|tba|tbd)$/i.test(loc)) return AREA_NONE;
     // A place ending in another state ("Agganis Arena, Boston, MA") is an away game
     // or a trip, not a campus building, even if a word matches (UC Davis, Chesapeake).
     if (/,\s*(?!MD\b)[A-Z]{2}\s*$/.test(loc)) return AREA_OTHER;
