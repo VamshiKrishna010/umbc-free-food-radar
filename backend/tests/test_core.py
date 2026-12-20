@@ -228,5 +228,29 @@ class SourceSummaryTest(unittest.TestCase):
         self.assertTrue(main.groups_summary(0, 13, many).endswith("G0, G1, G2, G3, G4 and 2 more"))
 
 
+class MyUMBCFoodTest(unittest.TestCase):
+    """Everything on myUMBC's Free Food page is food, even when its text names none."""
+
+    class Scraper:
+        detector = FoodDetector()
+
+        def filter_food_events(self, events):
+            return [e for e in events if self.detector.contains_food(f"{e['title']} {e['description']}")]
+
+    def events(self):
+        return [{"title": "Black History Month Event", "description": "The Commons : 329"},
+                {"title": "Pizza and Games", "description": "Free pizza"}]
+
+    def test_free_food_page_keeps_all(self):
+        out = main.myumbc_food_events(self.Scraper(), "https://my.umbc.edu/events/free-food", self.events())
+        self.assertEqual([e["title"] for e in out], ["Black History Month Event", "Pizza and Games"])
+        self.assertEqual(out[0]["food_keyword"], "Free food")
+        self.assertEqual(out[1]["food_keyword"].lower(), "pizza")
+
+    def test_other_pages_still_filtered(self):
+        out = main.myumbc_food_events(self.Scraper(), "https://my.umbc.edu/events", self.events())
+        self.assertEqual([e["title"] for e in out], ["Pizza and Games"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -51,7 +51,7 @@ class MyUMBCScraper(BaseScraper):
     def scrape(self) -> List[Dict]:
         events = []
         links = no_box = no_title = 0
-        first_box = ""
+        first_box = first_parts = first_kids = ""
         soup = None
         try:
             soup = self.get_soup_authenticated(self.base_url, wait_selector="a[href*='/events/']")
@@ -82,8 +82,13 @@ class MyUMBCScraper(BaseScraper):
                 date = ""
                 description = ""
 
+                # The listings on /events/<category> (free-food) put the title link in
+                # div.title and have no heading, so the link's own text is the title there.
+                title_box = a.find_parent(class_=lambda x: x and 'title' in x.lower())
                 heading = container.find(['h3', 'h4', 'strong'])
-                if heading:
+                if title_box and container in title_box.parents and self._is_valid_title(a.get_text(strip=True)):
+                    title = a.get_text(strip=True)
+                elif heading:
                     title = heading.get_text(strip=True)
                 elif len(text_parts) > 2:
                     title = text_parts[2]
@@ -99,6 +104,14 @@ class MyUMBCScraper(BaseScraper):
 
                 raw_desc = " ".join(text_parts)
                 description = re.sub(r'\s*(View More|Read More|See More)\s*', ' ', raw_desc, flags=re.IGNORECASE).strip()
+                place_el = container.find(class_=lambda x: x and 'location' in x.lower())
+                place = place_el.get_text(" ", strip=True).strip(" ·") if place_el else ""
+                if place and len(place) <= 120:
+                    description = self.with_location(place, description)
+                if not first_parts:
+                    first_parts = " | ".join(text_parts[:8])[:200]
+                    first_kids = " ".join(
+                        f"{c.name}.{'.'.join(c.get('class') or [])}" for c in container.find_all(True)[:12])[:300]
 
                 event = {
                     'title': title,
@@ -118,4 +131,7 @@ class MyUMBCScraper(BaseScraper):
             title = soup.title.get_text(strip=True) if soup.title else "no title"
             print(f"  [myUMBC] {self.base_url}: page {title!r}, {links} event links,"
                   f" {no_box} outside an event box, {no_title} without a title; first link in: {first_box or 'none'}")
+        elif events and not any(e['description'].startswith('Location:') for e in events):
+            # No place found: show the first event box's parts, to find where myUMBC puts it.
+            print(f"  [myUMBC] {self.base_url}: no place in the event boxes; first box: {first_parts!r}; tags: {first_kids}")
         return events
