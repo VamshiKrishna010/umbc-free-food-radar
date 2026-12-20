@@ -62,5 +62,33 @@ class MeetupScraper(BaseScraper):
                 "description": title,
                 "source": "Meetup",
             })
-            
+
+        # The search cards don't name a venue, but each event page lists it in
+        # its JSON-LD. A few plain requests, capped, so a slow Meetup can't
+        # stretch the run.
+        for ev in events[:self.MAX_DETAIL_PAGES]:
+            place = self.place_from_page(ev["link"])
+            if place:
+                ev["description"] = self.with_location(place, ev["description"])
+
         return events
+
+    MAX_DETAIL_PAGES = 20
+
+    def place_from_page(self, link: str) -> str:
+        """The venue named in a Meetup event page's JSON-LD, or "" if none."""
+        if not re.match(r"https://(www\.)?meetup\.com/", link):
+            return ""
+        try:
+            soup = self.get_soup(link)
+        except Exception:
+            return ""
+        return self.place_from_soup(soup)
+
+    @classmethod
+    def place_from_soup(cls, soup) -> str:
+        for item in cls.jsonld_events(soup):
+            place = cls.jsonld_place(item.get("location"))
+            if place:
+                return place
+        return ""
