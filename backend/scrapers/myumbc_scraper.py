@@ -35,8 +35,24 @@ class MyUMBCScraper(BaseScraper):
             return False
         return True
 
+    @staticmethod
+    def _boxes(a) -> str:
+        """The tag names and classes around a link, for the log: "li.event > ul.list"."""
+        names = []
+        for parent in a.parents:
+            if parent.name in (None, "[document]", "html", "body"):
+                break
+            classes = ".".join(parent.get("class") or [])
+            names.append(parent.name + (f".{classes}" if classes else ""))
+            if len(names) == 4:
+                break
+        return " > ".join(names)[:200]
+
     def scrape(self) -> List[Dict]:
         events = []
+        links = no_box = no_title = 0
+        first_box = ""
+        soup = None
         try:
             soup = self.get_soup_authenticated(self.base_url, wait_selector="a[href*='/events/']")
 
@@ -46,6 +62,9 @@ class MyUMBCScraper(BaseScraper):
                     continue
                 if not self._is_real_event_url(href):
                     continue
+                links += 1
+                if not first_box:
+                    first_box = self._boxes(a)
 
                 abs_link = urljoin("https://my.umbc.edu", href)
 
@@ -54,6 +73,7 @@ class MyUMBCScraper(BaseScraper):
 
                 container = a.find_parent('div', class_=lambda x: x and ('event' in x.lower() or 'item' in x.lower()))
                 if not container:
+                    no_box += 1
                     continue
 
                 text_parts = container.get_text(separator='|', strip=True).split('|')
@@ -69,6 +89,7 @@ class MyUMBCScraper(BaseScraper):
                     title = text_parts[2]
 
                 if not self._is_valid_title(title):
+                    no_title += 1
                     continue
 
                 if len(text_parts) > 0:
@@ -92,4 +113,9 @@ class MyUMBCScraper(BaseScraper):
         except Exception as e:
             print(f"Error scraping myUMBC ({self.base_url}): {e}")
 
+        if not events and soup is not None:
+            # Say why, so the next fix doesn't need the page (myUMBC can't be read from the cloud box).
+            title = soup.title.get_text(strip=True) if soup.title else "no title"
+            print(f"  [myUMBC] {self.base_url}: page {title!r}, {links} event links,"
+                  f" {no_box} outside an event box, {no_title} without a title; first link in: {first_box or 'none'}")
         return events
