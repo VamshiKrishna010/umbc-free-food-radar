@@ -240,6 +240,10 @@ test('areaOf groups locations by building for the Near filter', () => {
   for (const [loc, area] of cases) assert.equal(areaOf(loc), area, loc);
   // "uc" and "rac" inside ordinary words are not the buildings.
   assert.equal(areaOf('Educators lounge, Rachel Carson room'), 'Somewhere else');
+  // Away games from the athletics feed name the other school's town and state.
+  assert.equal(areaOf('UC Davis Activities and Recreation Center, Davis, CA'), 'Somewhere else');
+  assert.equal(areaOf('Chesapeake Employers Insurance Arena, Catonsville, MD'), 'Event Center');
+  assert.equal(areaOf('Agganis Arena, Boston, MA'), 'Somewhere else');
 });
 
 test('a "Location:" line from the scraper is the place, and is cut from the description', () => {

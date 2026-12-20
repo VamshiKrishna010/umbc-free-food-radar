@@ -185,6 +185,8 @@ class AthleticsScraper(BaseScraper):
                 date_text = start_date[:100] if start_date else "TBA"
                 link = item.get("url") or fallback_link
                 description = str(item.get("description", "")).strip()[:350]
+                # The arena, or the other school's venue for an away game.
+                description = self.with_location(self.jsonld_place(item.get("location")), description)
                 if sport_name and sport_name.lower() not in title.lower():
                     title = f"{sport_name}: {title}"
 

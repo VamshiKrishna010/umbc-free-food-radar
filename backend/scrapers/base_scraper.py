@@ -146,6 +146,73 @@ class BaseScraper(ABC):
             return f"Location: {location} — {description}"
         return f"Location: {location}"
 
+    @staticmethod
+    def jsonld_place(location) -> str:
+        """A readable place from a schema.org Event's "location" field.
+
+        Handles a plain string, a Place ({"name", "address"}), a VirtualLocation
+        ("Online") and a list of those (the first one with a name wins). Adds the
+        town when the name doesn't already say it, so an away game reads
+        "Agganis Arena, Boston, MA". Returns "" when there is no place.
+        """
+        if isinstance(location, list):
+            for item in location:
+                place = BaseScraper.jsonld_place(item)
+                if place:
+                    return place
+            return ""
+        if isinstance(location, str):
+            return " ".join(location.split())[:120]
+        if not isinstance(location, dict):
+            return ""
+        kind = location.get("@type", "")
+        kinds = kind if isinstance(kind, list) else [kind]
+        if "VirtualLocation" in kinds:
+            return "Online"
+        name = " ".join(str(location.get("name") or "").split())
+        address = location.get("address")
+        town = ""
+        if isinstance(address, dict):
+            parts = [str(address.get(k) or "").strip() for k in ("addressLocality", "addressRegion")]
+            town = ", ".join(p for p in parts if p)
+        elif isinstance(address, str):
+            town = " ".join(address.split())
+        if not name:
+            return town[:120]
+        if town and town.split(",")[0].lower() not in name.lower():
+            return f"{name}, {town}"[:120]
+        return name[:120]
+
+    @staticmethod
+    def jsonld_events(soup) -> List[Dict]:
+        """Every schema.org Event (or SportsEvent etc.) object in the page's JSON-LD."""
+        import json
+        found = []
+        for script in soup.find_all("script", attrs={"type": "application/ld+json"}):
+            raw = (script.string or script.get_text() or "").strip()
+            if not raw:
+                continue
+            try:
+                data = json.loads(raw)
+            except ValueError:
+                continue
+            stack = [data]
+            while stack:
+                item = stack.pop()
+                if isinstance(item, list):
+                    stack.extend(reversed(item))
+                    continue
+                if not isinstance(item, dict):
+                    continue
+                for key in ("@graph", "itemListElement", "item", "events", "subEvents"):
+                    if isinstance(item.get(key), (list, dict)):
+                        stack.append(item[key])
+                kind = item.get("@type", "")
+                kinds = kind if isinstance(kind, list) else [kind]
+                if any(isinstance(k, str) and k.endswith("Event") for k in kinds):
+                    found.append(item)
+        return found
+
     def scrape_localist_detail(self, link: str, fallback_title: str = "", source: str = "") -> Dict:
         """Fetch a UMBC Localist event detail page and extract date/time/location/description.
 
