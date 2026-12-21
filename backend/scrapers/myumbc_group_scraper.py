@@ -65,6 +65,12 @@ class MyUMBCGroupScraper(BaseScraper):
 
             desc_parts = [p.strip() for p in text_parts if p.strip() != title and p.strip() != date]
             description = " ".join(desc_parts)[:500]
+            # Group pages use the same event boxes as myUMBC's /events, where the
+            # place sits in its own box ("The Commons : 004").
+            place_el = container.find(class_=lambda x: x and "location" in str(x).lower())
+            place = place_el.get_text(" ", strip=True).strip(" ·") if place_el else ""
+            if place and len(place) <= 120:
+                description = self.with_location(place, description.replace(place, "", 1).strip(" ·"))[:500]
 
             events.append({
                 "title": title[:200],
