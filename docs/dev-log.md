@@ -290,6 +290,34 @@ Today the API (`api/events.js`) only reads the Supabase table and hands every ro
 - **`?id=`:** returns that one event processed the same way (the page doesn't use it).
 - **How I checked:** new `tests/events-core.test.mjs` (the old date, place, area and food tests, now run with the server in UTC and passing in UTC, India, LA and New York zones; daylight saving; a date read near midnight; the merge; the JSON shape) and `tests/api.test.mjs` (the handler with Supabase faked: processed list, merged duplicates, cache header, `?id=`, errors not cached). `tests/frontend.test.mjs` now feeds `script.js` what the API sends. `npm test`: 30 web tests and 58 scraper tests pass. Loaded the real page in jsdom twice per case, old script with raw rows and new script with the API's answer, over 63 rows of every date format: all 4 tabs, each with Today, Tomorrow, This week and two picked days, and with an event drawer open, came out exactly the same, at three different "now" times. One request per page load in both. Not tried on the live site or a phone.
 
+## 2026-12-21
+
+### Added: repeating calendar events are listed on each date (backlog 24)
+- **Bug:** the iCal reader (`backend/scrapers/ical.py`) kept a repeating event (RRULE) only by its first date, so a weekly club meeting that started in September never showed in January.
+- **Change:** `repeat_starts` lists each date of DAILY, WEEKLY (with days), MONTHLY ("the 15th", "the 2nd Tuesday", "the last Friday") and YEARLY rules, with INTERVAL, COUNT, UNTIL and BYMONTH, up to 100 dates in the range read. EXDATEs are left out, and so are dates that a separate event moved or called off (RECURRENCE-ID). Times stay on UMBC's clock across daylight saving; a rule written in UTC keeps the UTC clock, as the iCal standard says. A rule with parts it can't read (BYSETPOS, hourly) keeps its first date, as before.
+- **What the run showed:** the Grad School's 4 calendars hold 142 events, none repeating, and the latest starts Dec 18 2026. So its 0 is right for now: nothing is posted for spring yet. The fix will matter once repeating events show up there or in the Library's calendars.
+
+### Added: the Library's "Events in the Library" calendar
+- **Files:** `backend/scrapers/google_calendar.py` (new; the Google Calendar reader moved here from the Grad School scraper), `library_scraper.py`.
+- **Change:** library.umbc.edu/events embeds a Google Calendar beside its two event cards. The Library scraper now reads it like the Grad School one. Its calendars are an imported feed and a room calendar (`@import.` and `@resource.calendar.google.com`), which the ID check didn't accept, so those count now. Subscribe links (`?cid=`) are read too.
+- **Log:** each calendar line now says how many events repeat and the latest first date, and names any embed it couldn't read, so the next fix doesn't need the page.
+- **Class sessions left out:** the room calendar also lists classes the Library hosts, titled with a course code and the instructor ("PUBL 610 (Henderson/JS)"). Those aren't public events, so titles that start with a course code are skipped, and the ones the first run saved are deleted by the prune step.
+- **What the run showed:** Library went from 5 events (0 with a place) to 67 (41 with a place) before the class sessions were taken out; the calendars hold 7,123 events, 82 of them repeating.
+
+### Fixed: myUMBC group events had no place
+- **File:** `backend/scrapers/myumbc_group_scraper.py`.
+- **Change:** group pages use the same event boxes as myUMBC's /events, so the place box ("The Commons : 004") is read the same way and saved as the "Location: ... — " line. The log line for groups now counts places.
+- **What the run showed:** 20 of 20 group events have a place (none did before).
+
+### Cleaned up: duplicated scraper tests
+- `backend/tests/test_scrapers.py` held a second copy of five test classes and a stray `unittest.main()` in the middle, from an earlier paste. Python kept only the second copy, so no test was lost; the file is 300 lines shorter.
+
+### Looked at, nothing to fix
+- Biology's page says "There is nothing to show at this time", so its 0 is right for now. SEB is still empty too.
+
+### How I checked
+- New tests for repeats (weekly with skipped and moved dates, monthly, yearly, the 31st, a rule that never matches, daylight saving, UTC rules, rules it can't read), the Library calendar and its class sessions, group places, the prune step and the log lines. `npm test`: 30 web tests and 70 scraper tests pass. Scraper runs on GitHub after each push. Read the live event list once: Library rows had real events (workshops, Sneak Peeks, lectures) and two class sessions, which led to the course-code skip.
+
 ## Backlog (ranked, Dec 11 2026 review)
 
 Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first, then features, each roughly in the order I'd do them. Size: tiny (minutes), small (one run), medium (a run or two), large (several runs).
@@ -325,9 +353,11 @@ Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first
 
 23. **Discord alerts get 404.** The webhook in the `DISCORD_WEBHOOK_URL` secret no longer exists. Needs a new webhook from you; nothing to change in the code. Tiny.
 
-24. **The Grad School's Google Calendars show nothing upcoming.** 143 events, 0 in the next 120 days. If the upcoming ones repeat (RRULE), the iCal reader needs to list their later dates; check when the spring events are posted. Small.
+24. **Done Dec 21.** ~~The Grad School's Google Calendars show nothing upcoming.~~ Repeats are listed now; the calendars simply have nothing after Dec 18 2026 yet. Check again once spring events are posted. Small.
 
-**Next up (Dec 20, afternoon):** 23 needs a new Discord webhook from you. Then 21 (Tickets), 24 (Grad School repeating events), and places for Career Center, Library, Baltimore Magazine and Patch (all "0 with a place"). Check the Near chip on a real phone. 3 still waits on the Discord invite link. Run `npm test` before every push.
+25. **Places for Career Center, Library cards and some Library calendar events, Dining, Baltimore Magazine and Patch.** All still "0 with a place". The Library cards link to myUMBC group events, which have places on their own pages. Small each.
+
+**Next up (Dec 21):** 23 needs a new Discord webhook from you. Then 25 (places for the sources that have none), 21 (Tickets), and check the Near chip on a real phone. 3 still waits on the Discord invite link. Run `npm test` before every push.
 
 ### Features
 1. **Done Dec 12.** ~~Cache the event list at Vercel's edge.~~ `api/events.js` sends `no-store`, so every visit hits Supabase (several requests once the table passes 1,000 rows). The scraper runs about every half hour, so `s-maxage=60, stale-while-revalidate=300` would make loads faster and cut database calls a lot. Also eases bug 9. Small.
