@@ -186,9 +186,11 @@ def source_summary(name: str, events: List[Dict[str, Any]], places: bool = True)
     return line
 
 
-def groups_summary(total: int, groups: int, empty: List[str]) -> str:
+def groups_summary(total: int, groups: int, empty: List[str], placed: Optional[int] = None) -> str:
     """One log line for all the myUMBC groups, naming the ones that gave nothing."""
     line = f"[myUMBC groups] {total} event{'s' if total != 1 else ''} from {groups} groups"
+    if placed is not None and total:
+        line += f", {placed} with a place"
     if empty:
         shown = ", ".join(empty[:5]) + (f" and {len(empty) - 5} more" if len(empty) > 5 else "")
         line += f"; none from {shown}"
@@ -776,12 +778,14 @@ def main():
         ("https://my3.my.umbc.edu/groups/ieee", "IEEE UMBC Student Branch"),
     ]
     group_total = 0
+    group_placed = 0
     empty_groups = []
     for group_url, name in MYUMBC_GROUPS:
         try:
             scraper = MyUMBCGroupScraper(group_url, source_name=name)
             group_events = scraper.scrape()
             group_total += len(group_events)
+            group_placed += sum(1 for e in group_events if (e.get("description") or "").startswith("Location:"))
             if not group_events:
                 empty_groups.append(name)
             food_from_group = scraper.filter_food_events(group_events)
@@ -803,7 +807,7 @@ def main():
         except Exception as e:
             print(f"  [ERROR] myUMBC group ({name}) failed: {e}")
             empty_groups.append(name)
-    print(f"  {groups_summary(group_total, len(MYUMBC_GROUPS), empty_groups)}")
+    print(f"  {groups_summary(group_total, len(MYUMBC_GROUPS), empty_groups, group_placed)}")
 
     save_events(all_events)
     counts = {

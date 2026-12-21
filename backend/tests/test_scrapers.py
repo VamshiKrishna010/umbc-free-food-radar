@@ -748,5 +748,30 @@ class LibraryCalendarTest(unittest.TestCase):
         self.assertIn("library.events%40umbc.edu", asked[0])
 
 
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class MyUMBCGroupPlaceTest(unittest.TestCase):
+    """Group pages use myUMBC's event boxes, so their place box is read too."""
+
+    def test_place_from_the_location_box(self):
+        from bs4 import BeautifulSoup
+        page = """<div class="events-listing">
+        <div class="event-item content-item first"><div class="date"><span>Feb 8</span><span>5 PM</span></div>
+        <div class="content last"><div class="title first"><a href="/groups/womenscenter/events/161170">Clothesline Project</a></div>
+        <div class="location">The Commons : 004</div><p>Make a t-shirt.</p></div></div>
+        <div class="event-item content-item"><div class="date"><span>Mar 1</span><span>12 PM</span></div>
+        <div class="content last"><div class="title first"><a href="/groups/womenscenter/events/161171">Book Club</a></div></div></div>
+        </div>"""
+        g = _load_real("myumbc_group_scraper").MyUMBCGroupScraper("https://my3.my.umbc.edu/groups/womenscenter", "Women's Center")
+        g.get_soup = lambda url: BeautifulSoup(page, "html.parser")
+        events = g.scrape()
+        self.assertEqual([e["title"] for e in events], ["Clothesline Project", "Book Club"])
+        self.assertEqual(events[0]["date"], "Feb 8 5 PM")
+        self.assertTrue(events[0]["description"].startswith("Location: The Commons : 004 — "))
+        self.assertIn("Make a t-shirt.", events[0]["description"])
+        self.assertEqual(events[0]["description"].count("The Commons : 004"), 1)
+        self.assertFalse(events[1]["description"].startswith("Location:"))
+        self.assertEqual(events[0]["link"], "https://my3.my.umbc.edu/groups/womenscenter/events/161170")
+
+
 if __name__ == "__main__":
     unittest.main()
