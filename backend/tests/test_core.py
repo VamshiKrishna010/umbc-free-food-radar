@@ -175,6 +175,18 @@ class OldEventCleanupTest(unittest.TestCase):
         old = main._old_event_ids(rows, run_started, today=datetime(2026, 12, 13, 10, 0))
         self.assertEqual(sorted(old), ["nov12", "oct1"])
 
+    def test_library_class_sessions_are_removed(self):
+        run_started = datetime(2026, 12, 21, 23, 0, tzinfo=timezone.utc)
+        rows = [
+            {"id": "publ", "title": "PUBL 610 (Henderson/JS)", "source": "AOK Library", "date": "Feb 17, 2027 4:30 PM",
+             "updated_at": "2026-12-21T22:00:00Z"},
+            {"id": "talk", "title": "SAPH Eckert Lecture 2027", "source": "AOK Library", "date": "Apr 1, 2027 4:00 PM",
+             "updated_at": "2026-12-21T22:00:00Z"},
+            {"id": "cmsc", "title": "CMSC 447 Demo Day", "source": "UMBC Events", "date": "Feb 17, 2027",
+             "updated_at": "2026-12-21T22:00:00Z"},
+        ]
+        self.assertEqual(main._old_event_ids(rows, run_started, today=datetime(2026, 12, 21, 18, 0)), ["publ"])
+
 
 class FoodDetectorTest(unittest.TestCase):
     detector = FoodDetector()
