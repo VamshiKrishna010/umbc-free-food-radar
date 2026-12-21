@@ -1,10 +1,11 @@
 """Scraper for library.umbc.edu - Albin O. Kuhn Library events and workshops."""
 from scrapers.base_scraper import BaseScraper
+from scrapers.google_calendar import GoogleCalendarMixin
 from typing import List, Dict
 import re
 
 
-class LibraryScraper(BaseScraper):
+class LibraryScraper(GoogleCalendarMixin, BaseScraper):
     """Scraper for AOK Library events, workshops, and gallery exhibitions."""
 
     BASE_URL = "https://library.umbc.edu"
@@ -25,9 +26,14 @@ class LibraryScraper(BaseScraper):
             try:
                 soup = self.get_soup(url)
                 events = self._parse_page(soup, source_label)
+                # "Events in the Library" on the events page is an embedded Google
+                # Calendar (exhibits, talks); its events have places.
+                events += self.google_calendar_events(soup, source_label, url)
                 for ev in events:
-                    if ev["link"] not in seen:
-                        seen.add(ev["link"])
+                    # Calendar events share the page's link, so the title and date count too.
+                    key = (ev["link"], ev["title"], ev["date"]) if ev["link"] == url else ev["link"]
+                    if key not in seen:
+                        seen.add(key)
                         all_events.append(ev)
             except Exception as e:
                 print(f"Error scraping Library ({url}): {e}")

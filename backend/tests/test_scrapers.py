@@ -397,10 +397,6 @@ class MyUMBCListingTest(unittest.TestCase):
         self.assertIn("1 event links, 1 outside an event box", log)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 INDEX_HTML = """
 <nav><a href="https://registrar.umbc.edu/">Welcome</a>
 <a href="https://registrar.umbc.edu/calendars/final-exams/">Final Exams</a></nav>
@@ -636,314 +632,120 @@ class EventbriteRetryTest(unittest.TestCase):
         self.assertIn("no title", log)
 
 
-@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
-class UMBCEventsICalTest(unittest.TestCase):
-    """umbc.edu's REST API gives nothing, so its iCal export is read (backlog 20)."""
-
-    # Shaped like https://umbc.edu/events/list/?ical=1 on Dec 20 2026.
-    ICS = (
-        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
-        "BEGIN:VTIMEZONE\r\nTZID:America/New_York\r\nBEGIN:STANDARD\r\nDTSTART:20261101T060000\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n"
-        "BEGIN:VEVENT\r\n"
-        "DTSTART;TZID=America/New_York:20270106T140000\r\n"
-        "DTEND;TZID=America/New_York:20270106T153000\r\n"
-        "UID:176649-1799244000-1799249400@umbc.edu\r\n"
-        "SUMMARY:Black and Gold Information Session and Campus Tour\r\n"
-        "DESCRIPTION:Join us\\, then tour.\\nPizza provided\\; all welcome.\r\n"
-        "URL:https://umbc.edu/event/black-and-gold-2027-01-06_14-00/\r\n"
-        "LOCATION:Main Campus\\, 1000 Hilltop Circle\\, Baltimore\\, MD\\, 21250\\, United States\r\n"
-        "END:VEVENT\r\n"
-        "BEGIN:VEVENT\r\n"
-        "DTSTART;VALUE=DATE:20270126\r\nDTEND;VALUE=DATE:20270127\r\n"
-        "SUMMARY:Stan VanDerBeek: Machine Art\r\n"
-        "URL:https://umbc.edu/event/machine-art/\r\n"
-        "LOCATION:Albin O. Kuhn Library Gallery\r\n"
-        "END:VEVENT\r\n"
-        "BEGIN:VEVENT\r\n"
-        "DTSTART;TZID=America/New_York:20270116T080000\r\n"
-        "DTEND;TZID=America/New_York:20270116T170000\r\n"
-        "SUMMARY:Call for Volunteers:2027 CNMS Science Olympiad\r\n"
-        "DESCRIPTION:A long line that is fol\r\n ded onto two lines\r\n"
-        "URL:https://umbc.edu/event/olympiad/\r\n"
-        "LOCATION:University Center : ~Read Below~\r\n"
-        "END:VEVENT\r\n"
-        "BEGIN:VEVENT\r\n"
-        "DTSTART:20270307T200000Z\r\n"
-        "SUMMARY:The Rite of Spring\r\n"
-        "URL:https://umbc.edu/event/rite/\r\n"
-        "LOCATION:Earl and Darielle Linehan Concert Hall\\, Catonsville\\, MD\\, 21250\\, United States\r\n"
-        "END:VEVENT\r\n"
-        "BEGIN:VEVENT\r\n"
-        "DTSTART;TZID=America/New_York:20270108T100000\r\n"
-        "SUMMARY:No link here\r\n"
-        "URL:javascript:alert(1)\r\n"
-        "END:VEVENT\r\n"
-        "END:VCALENDAR\r\n"
-    )
+class ICalRepeatTest(unittest.TestCase):
+    """Repeating events (RRULE) are listed on each of their dates (backlog 24)."""
 
     @classmethod
     def setUpClass(cls):
-        cls.mod = _load_real("umbc_events_scraper")
-        cls.U = cls.mod.UMBCEventsScraper
+        cls.I = _load_real("ical")
 
-    def test_reads_times_places_and_text(self):
-        events = self.U.parse_ical(self.ICS)
-        self.assertEqual([e["link"].rsplit("/", 2)[-2] for e in events],
-                         ["black-and-gold-2027-01-06_14-00", "machine-art", "olympiad", "rite"])
-        tour, art, olympiad, rite = events
-        self.assertEqual(tour["date"], "Jan 6, 2027 2:00 PM - 3:30 PM")
-        self.assertEqual(tour["description"], "Location: UMBC Main Campus — Join us, then tour. Pizza provided; all welcome.")
-        self.assertEqual(tour["source"], "UMBC Events")
-        self.assertEqual(art["date"], "Jan 26, 2027")  # all day
-        self.assertEqual(art["description"], "Location: Albin O. Kuhn Library Gallery")
-        self.assertEqual(olympiad["date"], "Jan 16, 2027 8:00 AM - 5:00 PM")
-        self.assertEqual(olympiad["description"], "Location: University Center — A long line that is folded onto two lines")
-        # A UTC time is moved to Eastern time (3 PM EST).
-        self.assertEqual(rite["date"], "Mar 7, 2027 3:00 PM")
-        self.assertEqual(rite["description"], "Location: Earl and Darielle Linehan Concert Hall")
+    def ics(self, *events):
+        body = "".join("BEGIN:VEVENT\r\n" + "\r\n".join(e) + "\r\nEND:VEVENT\r\n" for e in events)
+        return "BEGIN:VCALENDAR\r\n" + body + "END:VCALENDAR\r\n"
 
-    def test_places(self):
-        clean = self.U.clean_place
-        self.assertEqual(clean("Hippodrome Theatre, 12 N Eutaw St, Baltimore, MD, 21201, United States"),
-                         "Hippodrome Theatre, Baltimore, MD")
-        self.assertEqual(clean("Library and Gallery, Albin O. Kuhn : 105"), "Library and Gallery, Albin O. Kuhn : 105")
-        self.assertEqual(clean("Center for Art, Design, and Visual Culture (CADVC)"),
-                         "Center for Art, Design, and Visual Culture (CADVC)")
-        self.assertEqual(clean("1000 Hilltop Circle, Baltimore, MD, 21250"), "UMBC Main Campus")
-        self.assertEqual(clean(""), "")
+    def dates(self, text, since=None, until=None, link="https://gradschool.umbc.edu/"):
+        return [e["date"] for e in self.I.parse_ical(text, "Graduate School", link, since=since, until=until)]
 
-    def test_scrape_end_to_end_when_the_api_refuses(self):
-        # Only requests.get is faked, so a missing step (like the API reader) fails here.
-        import contextlib
-        import io
-        scraper = self.U()
-        module = self.mod
-        asked = []
-        ics = self.ICS
+    def starts(self, first, rule, until, skip=None):
+        from datetime import datetime
+        got = self.I.repeat_starts(datetime(*first), rule, until, skip)
+        return None if got is None else [d.strftime("%Y-%m-%d %H:%M") for d in got]
 
-        class Resp:
-            def __init__(self, status, text=""):
-                self.status_code, self.text = status, text
-
-            def json(self):
-                return {}
-
-        def fake_get(url, **kwargs):
-            asked.append(url)
-            return Resp(200, ics) if "ical=1" in url else Resp(403)
-
-        saved = module.requests.get
-        module.requests.get = fake_get
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                events = scraper.scrape()
-        finally:
-            module.requests.get = saved
-        self.assertEqual(asked, [self.U.API_URL, self.U.ICAL_URL])
-        self.assertEqual(len(events), 4)
-
-    def test_order_api_then_ical_then_html(self):
-        import contextlib
-        import io
-        scraper = self.U()
-        calls = []
-        scraper._scrape_api = lambda: calls.append("api") or []
-        scraper._scrape_ical = lambda: calls.append("ical") or [{"title": "From iCal"}]
-        scraper._scrape_fallback_html = lambda: calls.append("html") or [{"title": "From HTML"}]
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(scraper.scrape(), [{"title": "From iCal"}])
-        self.assertEqual(calls, ["api", "ical"])
-        scraper._scrape_ical = lambda: calls.append("ical") or []
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(scraper.scrape(), [{"title": "From HTML"}])
-        self.assertEqual(calls, ["api", "ical", "api", "ical", "html"])
-
-
-@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
-class SBSTest(unittest.TestCase):
-    """SBS's billing page now states the monthly due day in words, with no tables (backlog 22)."""
-
-    # The page's own sentences (sbs.umbc.edu/billing/e-billing-schedule/).
-    PAGE = ("<main><h1>E-Billing Schedule</h1><p>E-Bills are electronically sent on the first business day"
-            " of each month and are due on the 20th of each month.</p><p>Late fees are assessed on the 25th"
-            " of each month.</p><p>UMBC does not issue paper bills.</p></main>")
-
-    @classmethod
-    def setUpClass(cls):
-        mod = _load_real("sbs_scraper")
-        cls.S = mod.SBSScraper
-        cls.ordinal = staticmethod(mod.ordinal)
-
-    def scrape(self, page, today):
-        from bs4 import BeautifulSoup
+    def test_weekly_with_days_skips_and_a_moved_date(self):
         from datetime import date
-        sbs = self.S()
-        sbs.get_soup = lambda url: BeautifulSoup(page, "html.parser")
-        return sbs.scrape(today=date(*today))
-
-    def test_monthly_due_dates_from_the_text(self):
-        events = self.scrape(self.PAGE, (2026, 12, 20))
-        self.assertEqual([(e["title"], e["date"]) for e in events], [
-            ("E-Bill Due (December)", "Dec 20, 2026"),
-            ("E-Bill Due (January)", "Jan 20, 2027"),
-            ("E-Bill Due (February)", "Feb 20, 2027"),
+        text = self.ics(
+            ["UID:club@google.com", "SUMMARY:Grad Coffee Hour", "DTSTART;TZID=America/New_York:20270105T160000",
+             "DTEND;TZID=America/New_York:20270105T170000", "RRULE:FREQ=WEEKLY;BYDAY=TU,TH;UNTIL=20270122T045959Z",
+             "EXDATE;TZID=America/New_York:20270107T160000", "LOCATION:The Commons\\, 329"],
+            # The Jan 14 meeting moved to Friday Jan 15 at 2 PM.
+            ["UID:club@google.com", "SUMMARY:Grad Coffee Hour (moved)", "RECURRENCE-ID;TZID=America/New_York:20270114T160000",
+             "DTSTART;TZID=America/New_York:20270115T140000", "DTEND;TZID=America/New_York:20270115T150000"],
+            # The Jan 19 meeting is called off.
+            ["UID:club@google.com", "SUMMARY:Grad Coffee Hour", "RECURRENCE-ID;TZID=America/New_York:20270119T160000",
+             "DTSTART;TZID=America/New_York:20270119T160000", "STATUS:CANCELLED"],
+        )
+        self.assertEqual(self.dates(text, since=date(2027, 1, 1), until=date(2027, 4, 1)), [
+            "Jan 5, 2027 4:00 PM - 5:00 PM",
+            "Jan 12, 2027 4:00 PM - 5:00 PM",
+            "Jan 21, 2027 4:00 PM - 5:00 PM",
+            "Jan 15, 2027 2:00 PM - 3:00 PM",
         ])
-        self.assertIn("due on the 20th", events[0]["description"])
-        self.assertIn("Late fees are charged on the 25th (Dec 25)", events[0]["description"])
-        self.assertEqual(events[0]["source"], "Student Business Services")
+        events = self.I.parse_ical(text, "Graduate School", "https://gradschool.umbc.edu/", since=date(2027, 1, 1))
+        self.assertTrue(all(e["description"] == "Location: The Commons, 329" for e in events[:3]))
 
-    def test_passed_due_day_starts_next_month(self):
-        events = self.scrape(self.PAGE, (2026, 12, 21))
-        self.assertEqual([e["date"] for e in events], ["Jan 20, 2027", "Feb 20, 2027", "Mar 20, 2027"])
+    def test_only_dates_in_the_range_and_own_links_kept_apart(self):
+        from datetime import date
+        text = self.ics(["UID:w@x", "SUMMARY:Writing Lunch", "DTSTART:20261001T160000Z", "RRULE:FREQ=WEEKLY",
+                         "URL:https://gradschool.umbc.edu/writing"])
+        got = self.dates(text, since=date(2026, 12, 20), until=date(2027, 1, 10))
+        self.assertEqual(got, ["Dec 24, 2026 11:00 AM", "Dec 31, 2026 11:00 AM", "Jan 7, 2027 11:00 AM"])
 
-    def test_tables_still_read_first(self):
-        page = ("<h5>Spring</h5><table><tr><th>Sent</th><th>Term</th><th>Due</th><th>Late</th></tr>"
-                "<tr><td>Jan 1</td><td>Spring</td><td>Jan 20, 2027</td><td>Jan 25, 2027</td></tr></table>" + self.PAGE)
-        events = self.scrape(page, (2026, 12, 20))
-        self.assertEqual([(e["title"], e["date"]) for e in events], [("E-Bill Due (Spring)", "Jan 20, 2027")])
+    def test_wall_clock_kept_across_daylight_saving(self):
+        from datetime import date
+        self.assertEqual(self.starts((2027, 3, 8, 18, 0), "FREQ=WEEKLY", date(2027, 3, 16)),
+                         ["2027-03-08 18:00", "2027-03-15 18:00"])
 
-    def test_nothing_when_the_sentence_is_gone(self):
-        self.assertEqual(self.scrape("<p>Billing information</p>", (2026, 12, 20)), [])
+    def test_monthly_and_yearly(self):
+        from datetime import date
+        self.assertEqual(self.starts((2027, 1, 12, 12, 0), "FREQ=MONTHLY;BYDAY=2TU;COUNT=3", date(2027, 12, 31)),
+                         ["2027-01-12 12:00", "2027-02-09 12:00", "2027-03-09 12:00"])
+        self.assertEqual(self.starts((2027, 1, 29, 9, 0), "FREQ=MONTHLY;BYDAY=-1FR", date(2027, 3, 31)),
+                         ["2027-01-29 09:00", "2027-02-26 09:00", "2027-03-26 09:00"])
+        # The 31st skips months that have none.
+        self.assertEqual(self.starts((2027, 1, 31, 9, 0), "FREQ=MONTHLY", date(2027, 5, 31)),
+                         ["2027-01-31 09:00", "2027-03-31 09:00", "2027-05-31 09:00"])
+        self.assertEqual(self.starts((2027, 1, 1, 0, 0), "FREQ=DAILY;INTERVAL=10", date(2027, 1, 25)),
+                         ["2027-01-01 00:00", "2027-01-11 00:00", "2027-01-21 00:00"])
+        self.assertEqual(self.starts((2026, 4, 22, 0, 0), "FREQ=YEARLY", date(2028, 12, 31)),
+                         ["2026-04-22 00:00", "2027-04-22 00:00", "2028-04-22 00:00"])
+        # A rule that names no day ever (Feb 31) ends instead of looping.
+        self.assertEqual(self.starts((2027, 2, 1, 9, 0), "FREQ=MONTHLY;BYMONTHDAY=31;BYMONTH=2", date(2030, 1, 1)),
+                         ["2027-02-01 09:00"])
 
-    def test_ordinals(self):
-        self.assertEqual([self.ordinal(n) for n in (1, 2, 3, 11, 12, 20, 21, 22, 25)],
-                         ["1st", "2nd", "3rd", "11th", "12th", "20th", "21st", "22nd", "25th"])
+    def test_rules_it_cannot_read_keep_the_first_date(self):
+        from datetime import date
+        self.assertIsNone(self.starts((2027, 1, 4, 9, 0), "FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=-1", date(2027, 6, 1)))
+        self.assertIsNone(self.starts((2027, 1, 4, 9, 0), "FREQ=HOURLY", date(2027, 6, 1)))
+        text = self.ics(["UID:a@b", "SUMMARY:Odd Rule Event", "DTSTART;VALUE=DATE:20270104", "RRULE:FREQ=SECONDLY"])
+        self.assertEqual(self.dates(text), ["Jan 4, 2027"])
+
+    def test_all_day_repeats(self):
+        from datetime import date
+        text = self.ics(["UID:a@b", "SUMMARY:Thesis Office Hours", "DTSTART;VALUE=DATE:20270104",
+                         "DTEND;VALUE=DATE:20270105", "RRULE:FREQ=WEEKLY;COUNT=2"])
+        self.assertEqual(self.dates(text, since=date(2027, 1, 1)), ["Jan 4, 2027", "Jan 11, 2027"])
 
 
 @unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
-class GradSchoolCalendarTest(unittest.TestCase):
-    """The Graduate School's events pages are gone; its home page embeds a Google Calendar (backlog 19)."""
+class LibraryCalendarTest(unittest.TestCase):
+    """The Library's events page embeds an "Events in the Library" Google Calendar."""
 
-    CAL = "c_c01d56282d435f8ddb46ee6a16ccff8cb4a19145d16a55ac17416bb67a93b5ac@group.calendar.google.com"
-
-    @classmethod
-    def setUpClass(cls):
-        cls.G = _load_real("gradschool_scraper").GradSchoolScraper
-
-    def embed(self, *ids, tag="a"):
+    def test_cards_and_calendar(self):
         import base64
-        srcs = "&".join("src=" + base64.urlsafe_b64encode(i.encode()).decode().rstrip("=") for i in ids)
-        url = f"https://calendar.google.com/calendar/embed?height=600&amp;ctz=America%2FNew_York&amp;{srcs}&amp;color=%23f4511e"
-        attr = "src" if tag == "iframe" else "href"
-        return f"<{tag} {attr}='{url}'>calendar</{tag}>"
-
-    def soup(self, html):
+        import contextlib
+        import io
         from bs4 import BeautifulSoup
-        return BeautifulSoup(html, "html.parser")
-
-    def test_ids_from_base64_and_plain_src(self):
-        other = "umbc.gsa@gmail.com"
-        page = self.embed(self.CAL, other) + "<iframe src='https://calendar.google.com/calendar/embed?src=plain%40umbc.edu'></iframe>"
-        page += "<a href='https://evil.example/calendar/embed?src=x'>no</a>" + self.embed("not an id")
-        self.assertEqual(self.G.calendar_ids(self.soup(page)), [self.CAL, other, "plain@umbc.edu"])
-
-    def test_upcoming_events_from_the_public_feed(self):
-        from datetime import date
+        cal = base64.urlsafe_b64encode(b"library.events@umbc.edu").decode().rstrip("=")
+        page = ("<h2>Upcoming Events</h2><div class='event'><a href='https://my.umbc.edu/groups/library/events/160257'>"
+                "Retrievers Research and Write</a><p>Date: Wednesday March 10th at 12:00pm</p></div>"
+                f"<h2>Events in the Library</h2><iframe src='https://calendar.google.com/calendar/embed?src={cal}&ctz=America%2FNew_York'></iframe>")
 
         class Resp:
             status_code = 200
-            text = (
-                "BEGIN:VCALENDAR\r\nX-WR-TIMEZONE:America/New_York\r\n"
-                "BEGIN:VEVENT\r\nDTSTART:20270115T170000Z\r\nDTEND:20270115T183000Z\r\n"
-                "SUMMARY:Grad Writing Lunch\r\nLOCATION:The Commons\\, 329\r\n"
-                "DESCRIPTION:<b>Lunch</b> provided.<br>Sign up first.\r\nUID:a1@google.com\r\nEND:VEVENT\r\n"
-                "BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20270120\r\nSUMMARY:Spring add/drop ends\r\nUID:a2@google.com\r\nEND:VEVENT\r\n"
-                "BEGIN:VEVENT\r\nDTSTART:20240115T170000Z\r\nSUMMARY:Old event\r\nUID:a3@google.com\r\nEND:VEVENT\r\n"
-                "BEGIN:VEVENT\r\nDTSTART:20270201T170000Z\r\nSUMMARY:Called off\r\nSTATUS:CANCELLED\r\nUID:a4@google.com\r\nEND:VEVENT\r\n"
-                "BEGIN:VEVENT\r\nDTSTART:20271001T170000Z\r\nSUMMARY:Too far ahead\r\nUID:a5@google.com\r\nEND:VEVENT\r\n"
-                "END:VCALENDAR\r\n"
-            )
+            text = ("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20270201T170000Z\r\nDTEND:20270201T180000Z\r\n"
+                    "SUMMARY:Exhibit Opening\r\nLOCATION:AOK Library Gallery\r\nUID:e1@google.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
 
-        g = self.G()
+        lib = _load_real("library_scraper").LibraryScraper()
+        lib.get_soup = lambda url: BeautifulSoup(page if url.endswith("/events") else "<p>none</p>", "html.parser")
         asked = []
-        g.session_get = lambda url: asked.append(url) or Resp()
-        events = g.google_calendar_events(self.soup(self.embed(self.CAL)), "Graduate School",
-                                          "https://gradschool.umbc.edu/", today=date(2026, 12, 20))
-        self.assertEqual(asked, ["https://calendar.google.com/calendar/ical/" + self.CAL.replace("@", "%40") + "/public/basic.ics"])
-        self.assertEqual([(e["title"], e["date"]) for e in events], [
-            ("Grad Writing Lunch", "Jan 15, 2027 12:00 PM - 1:30 PM"),
-            ("Spring add/drop ends", "Jan 20, 2027"),
-        ])
-        self.assertEqual(events[0]["description"], "Location: The Commons, 329 — Lunch provided. Sign up first.")
-        self.assertEqual(events[0]["link"], "https://gradschool.umbc.edu/")
-        self.assertEqual(events[1]["description"], "")
-
-    def test_scrape_keeps_events_that_share_the_page_link(self):
-        import contextlib
-        import io
-        g = self.G()
-        g.get_soup = lambda url: self.soup("<p>home</p>")
-        g.google_calendar_events = lambda soup, name, url: [
-            {"title": t, "date": "Jan 15, 2027", "description": "", "link": url, "source": name}
-            for t in ("One", "Two")] if "gradschool" in url else []
+        lib.session_get = lambda url: asked.append(url) or Resp()
         with contextlib.redirect_stdout(io.StringIO()):
-            events = g.scrape()
-        self.assertEqual([e["title"] for e in events], ["One", "Two"])
-
-    def test_private_calendar_is_logged_not_fatal(self):
-        import contextlib
-        import io
-
-        class Resp:
-            status_code = 404
-            text = "Not Found"
-
-        g = self.G()
-        g.session_get = lambda url: Resp()
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            events = g.google_calendar_events(self.soup(self.embed(self.CAL)), "Graduate School", "https://gradschool.umbc.edu/")
-        self.assertEqual(events, [])
-        self.assertIn("HTTP 404", out.getvalue())
-
-
-@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
-class MyUMBCListingTest(unittest.TestCase):
-    """myUMBC's /events/free-food page: the title link sits in div.title, with no heading (backlog 22).
-
-    Built from the Dec 20 scraper log ("div.title.first > div.content.last >
-    div.event-item.content-item.first > div.events-listing") and the page's text.
-    """
-
-    PAGE = """<title>Free Food · Events · myUMBC</title><div class="events-listing content-listing custom-view">
-    <div class="event-item content-item first"><div class="date"><span>Feb 8</span><span>5 PM</span></div>
-    <div class="content last"><a class="paw" href="/login?u=x">0</a><div class="group"><a href="/groups/careers">Career Center</a></div>
-    <div class="title first"><a href="https://my3.my.umbc.edu/groups/careers/events/161170">Graduate Student Networking Pop-Up</a></div>
-    <div class="subtitle">with Alumni</div><div class="location">The Commons : 329</div><p>Meet alumni.</p></div></div>
-    <div class="event-item content-item"><div class="date"><span>Mar 10</span><span>12 PM</span></div>
-    <div class="content last"><div class="title first"><a href="https://my3.my.umbc.edu/groups/library/events/160257">Retrievers Research and Write</a></div></div></div>
-    </div>"""
-
-    def scrape(self, page):
-        import contextlib
-        import io
-        from bs4 import BeautifulSoup
-        m = _load_real("myumbc_scraper").MyUMBCScraper("https://my.umbc.edu/events/free-food")
-        m.get_soup_authenticated = lambda url, wait_selector=None: BeautifulSoup(page, "html.parser")
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            events = m.scrape()
-        return events, out.getvalue()
-
-    def test_titles_and_places(self):
-        events, log = self.scrape(self.PAGE)
-        self.assertEqual([e["title"] for e in events], ["Graduate Student Networking Pop-Up", "Retrievers Research and Write"])
-        self.assertTrue(events[0]["description"].startswith("Location: The Commons : 329 — "))
-        self.assertEqual(events[0]["date"], "Feb 8 5 PM")
-        self.assertFalse(events[1]["description"].startswith("Location:"))
-        self.assertEqual(log, "")
-
-    def test_old_layout_with_a_heading(self):
-        page = ("<div class='event-item'><h3>Pizza Social Night</h3><span>Feb 8</span>"
-                "<a href='/groups/sga/events/100'>View More</a></div>")
-        events, log = self.scrape(page)
-        self.assertEqual([e["title"] for e in events], ["Pizza Social Night"])
-        self.assertIn("no place in the event boxes", log)
-
-    def test_says_why_when_nothing_found(self):
-        events, log = self.scrape("<title>Login</title><ul><li><a href='/groups/x/events/5'>Thing</a></li></ul>")
-        self.assertEqual(events, [])
-        self.assertIn("1 event links, 1 outside an event box", log)
+            events = lib.scrape()
+        self.assertEqual([e["title"] for e in events], ["Retrievers Research and Write", "Exhibit Opening"])
+        self.assertEqual(events[1]["description"], "Location: AOK Library Gallery")
+        self.assertEqual(events[1]["link"], "https://library.umbc.edu/events")
+        self.assertEqual(len(asked), 1)
+        self.assertIn("library.events%40umbc.edu", asked[0])
 
 
 if __name__ == "__main__":
