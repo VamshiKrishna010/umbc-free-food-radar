@@ -768,7 +768,11 @@ class LibraryCalendarTest(unittest.TestCase):
         class Resp:
             status_code = 200
             text = ("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20270201T170000Z\r\nDTEND:20270201T180000Z\r\n"
-                    "SUMMARY:Exhibit Opening\r\nLOCATION:AOK Library Gallery\r\nUID:e1@google.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+                    "SUMMARY:Exhibit Opening\r\nLOCATION:AOK Library Gallery\r\nUID:e1@google.com\r\nEND:VEVENT\r\n"
+                    "BEGIN:VEVENT\r\nDTSTART:20270217T213000Z\r\nSUMMARY:PUBL 610 (Henderson/JS)\r\nUID:e2@google.com\r\nEND:VEVENT\r\n"
+                    "BEGIN:VEVENT\r\nDTSTART:20270309T163000Z\r\nSUMMARY:HIST 201 Huerta / EDW\r\nUID:e3@google.com\r\nEND:VEVENT\r\n"
+                    "BEGIN:VEVENT\r\nDTSTART:20270120T130000Z\r\nSUMMARY:Dissertation House\r\nUID:e4@google.com\r\nEND:VEVENT\r\n"
+                    "END:VCALENDAR\r\n")
 
         lib = _load_real("library_scraper").LibraryScraper()
         lib.get_soup = lambda url: BeautifulSoup(page if url.endswith("/events") else "<p>none</p>", "html.parser")
@@ -776,7 +780,8 @@ class LibraryCalendarTest(unittest.TestCase):
         lib.session_get = lambda url: asked.append(url) or Resp()
         with contextlib.redirect_stdout(io.StringIO()):
             events = lib.scrape()
-        self.assertEqual([e["title"] for e in events], ["Retrievers Research and Write", "Exhibit Opening"])
+        # Class sessions the Library hosts ("PUBL 610 (Henderson/JS)") are left out.
+        self.assertEqual([e["title"] for e in events], ["Retrievers Research and Write", "Exhibit Opening", "Dissertation House"])
         self.assertEqual(events[1]["description"], "Location: AOK Library Gallery")
         self.assertEqual(events[1]["link"], "https://library.umbc.edu/events")
         self.assertEqual(len(asked), 1)

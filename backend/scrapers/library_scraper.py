@@ -15,6 +15,11 @@ class LibraryScraper(GoogleCalendarMixin, BaseScraper):
         ("https://library.umbc.edu/workshops/index.php", "Library Workshops"),
     ]
 
+    # The Library's room calendar also holds class sessions it hosts ("PUBL 610
+    # (Henderson/JS)", "HIST 201 Huerta / EDW"). Those aren't public events and
+    # name the instructor, so titles that start with a course code are skipped.
+    COURSE_SESSION = re.compile(r"^\s*[A-Z]{2,4}\s?\d{3}[A-Z]?\b")
+
     def __init__(self):
         super().__init__(self.URLS[0][0])
 
@@ -28,7 +33,8 @@ class LibraryScraper(GoogleCalendarMixin, BaseScraper):
                 events = self._parse_page(soup, source_label)
                 # "Events in the Library" on the events page is an embedded Google
                 # Calendar (exhibits, talks); its events have places.
-                events += self.google_calendar_events(soup, source_label, url)
+                events += [ev for ev in self.google_calendar_events(soup, source_label, url)
+                           if not self.COURSE_SESSION.match(ev["title"])]
                 for ev in events:
                     # Calendar events share the page's link, so the title and date count too.
                     key = (ev["link"], ev["title"], ev["date"]) if ev["link"] == url else ev["link"]

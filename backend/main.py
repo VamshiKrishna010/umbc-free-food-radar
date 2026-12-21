@@ -440,11 +440,18 @@ def _parse_timestamp(value: Any) -> Optional[datetime]:
     return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
 
 
+# Class sessions from the Library's room calendar ("PUBL 610 (Henderson/JS)"),
+# which the Library scraper now skips; ones saved before that are removed.
+LIBRARY_SOURCES = {"AOK Library", "Library Workshops"}
+COURSE_SESSION = re.compile(r"^\s*[A-Z]{2,4}\s?\d{3}[A-Z]?\b")
+
+
 def _old_event_ids(rows: List[Dict[str, Any]], run_started: datetime, today: Optional[datetime] = None) -> List[str]:
     """IDs of rows dated more than PRUNE_AFTER_DAYS ago that this run didn't refresh.
 
     Rows without a real day (weekly, "Ongoing", TBA) are kept. Rows a source still
     lists were re-saved this run (updated_at >= run_started), so they are kept too.
+    Library class sessions that this run didn't refresh go whatever their date.
     """
     today = today or datetime.now()
     cutoff = (datetime(today.year, today.month, today.day) - timedelta(days=PRUNE_AFTER_DAYS)).strftime("%Y-%m-%d")
@@ -453,11 +460,16 @@ def _old_event_ids(rows: List[Dict[str, Any]], run_started: datetime, today: Opt
         rid = str(row.get("id") or "")
         if not rid:
             continue
+        updated = _parse_timestamp(row.get("updated_at"))
+        refreshed = updated is not None and updated >= run_started
+        if (row.get("source") in LIBRARY_SOURCES and COURSE_SESSION.match(str(row.get("title") or ""))
+                and not refreshed):
+            old_ids.append(rid)
+            continue
         day = extract_calendar_date(str(row.get("date") or ""), today=today)
         if not _DAY_KEY_RE.fullmatch(day) or day >= cutoff:
             continue
-        updated = _parse_timestamp(row.get("updated_at"))
-        if updated is not None and updated >= run_started:
+        if refreshed:
             continue
         old_ids.append(rid)
     return old_ids
@@ -472,7 +484,8 @@ def _prune_old_events(run_started: datetime):
     if not old_ids:
         print("  [PRUNE] No old events to remove.")
         return
-    print(f"  [PRUNE] Removing {len(old_ids)} event(s) dated more than {PRUNE_AFTER_DAYS} days ago...")
+    print(f"  [PRUNE] Removing {len(old_ids)} event(s) dated more than {PRUNE_AFTER_DAYS} days ago"
+          f" or Library class sessions...")
     batch_size = 100
     for i in range(0, len(old_ids), batch_size):
         batch = old_ids[i : i + batch_size]
