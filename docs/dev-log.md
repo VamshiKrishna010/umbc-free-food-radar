@@ -302,7 +302,7 @@ Today the API (`api/events.js`) only reads the Supabase table and hands every ro
 - **Change:** library.umbc.edu/events embeds a Google Calendar beside its two event cards. The Library scraper now reads it like the Grad School one. Its calendars are an imported feed and a room calendar (`@import.` and `@resource.calendar.google.com`), which the ID check didn't accept, so those count now. Subscribe links (`?cid=`) are read too.
 - **Log:** each calendar line now says how many events repeat and the latest first date, and names any embed it couldn't read, so the next fix doesn't need the page.
 - **Class sessions left out:** the room calendar also lists classes the Library hosts, titled with a course code and the instructor ("PUBL 610 (Henderson/JS)"). Those aren't public events, so titles that start with a course code are skipped, and the ones the first run saved are deleted by the prune step.
-- **What the run showed:** Library went from 5 events (0 with a place) to 67 (41 with a place) before the class sessions were taken out; the calendars hold 7,123 events, 82 of them repeating.
+- **What the run showed:** Library went from 5 events (0 with a place) to 67 (41 with a place), and to 58 (34 with a place) once the 9 class sessions were taken out and deleted. The calendars hold 7,123 events, 82 of them repeating.
 
 ### Fixed: myUMBC group events had no place
 - **File:** `backend/scrapers/myumbc_group_scraper.py`.
