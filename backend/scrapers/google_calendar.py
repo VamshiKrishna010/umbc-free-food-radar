@@ -9,7 +9,9 @@ from scrapers import ical
 
 # An embed (".../calendar/embed?src=ID") or a subscribe link (".../calendar/u/0?cid=ID", ".../render?cid=ID").
 GOOGLE_EMBED = re.compile(r"^https://calendar\.google\.com/calendar/[^?#]*\?")
-CALENDAR_ID = re.compile(r"^[A-Za-z0-9._%+-]+@(?:group\.calendar\.google\.com|gmail\.com|umbc\.edu)$")
+# Shared calendars end in group., imported feeds in import. and room calendars
+# in resource.calendar.google.com (the Library embeds all three kinds).
+CALENDAR_ID = re.compile(r"^[A-Za-z0-9._%+-]+@(?:(?:group|import|resource)\.calendar\.google\.com|gmail\.com|umbc\.edu)$")
 
 
 class GoogleCalendarMixin:

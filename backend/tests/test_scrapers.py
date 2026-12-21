@@ -298,6 +298,14 @@ class GradSchoolCalendarTest(unittest.TestCase):
         self.assertEqual(self.G.calendar_ids(self.soup(page), unread), ["lib@umbc.edu"])
         self.assertEqual(unread, ["/calendar/embed?mode=AGENDA", "%%%"])
 
+    def test_imported_and_room_calendars(self):
+        page = ("<iframe src='https://calendar.google.com/calendar/embed?src=abc123%40import.calendar.google.com"
+                "&src=umbc.edu_3836%40resource.calendar.google.com&src=x%40evil.calendar.google.com'></iframe>")
+        unread = []
+        self.assertEqual(self.G.calendar_ids(self.soup(page), unread),
+                         ["abc123@import.calendar.google.com", "umbc.edu_3836@resource.calendar.google.com"])
+        self.assertEqual(unread, ["x@evil.calendar.google.com"])
+
     def test_upcoming_events_from_the_public_feed(self):
         from datetime import date
 
