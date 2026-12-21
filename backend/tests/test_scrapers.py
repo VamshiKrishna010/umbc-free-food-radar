@@ -288,6 +288,16 @@ class GradSchoolCalendarTest(unittest.TestCase):
         page += "<a href='https://evil.example/calendar/embed?src=x'>no</a>" + self.embed("not an id")
         self.assertEqual(self.G.calendar_ids(self.soup(page)), [self.CAL, other, "plain@umbc.edu"])
 
+    def test_subscribe_links_and_unread_embeds_for_the_log(self):
+        import base64
+        cid = base64.urlsafe_b64encode(b"lib@umbc.edu").decode().rstrip("=")
+        page = (f"<a href='https://calendar.google.com/calendar/u/0?cid={cid}'>Add to Google Calendar</a>"
+                "<iframe src='https://calendar.google.com/calendar/embed?mode=AGENDA'></iframe>"
+                "<div data-src='https://calendar.google.com/calendar/embed?src=%%%'></div>")
+        unread = []
+        self.assertEqual(self.G.calendar_ids(self.soup(page), unread), ["lib@umbc.edu"])
+        self.assertEqual(unread, ["/calendar/embed?mode=AGENDA", "%%%"])
+
     def test_upcoming_events_from_the_public_feed(self):
         from datetime import date
 
@@ -318,6 +328,23 @@ class GradSchoolCalendarTest(unittest.TestCase):
         self.assertEqual(events[0]["description"], "Location: The Commons, 329 — Lunch provided. Sign up first.")
         self.assertEqual(events[0]["link"], "https://gradschool.umbc.edu/")
         self.assertEqual(events[1]["description"], "")
+
+    def test_log_says_how_many_repeat_and_the_latest_date(self):
+        import contextlib
+        import io
+
+        class Resp:
+            status_code = 200
+            text = ("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20250115T170000Z\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\n"
+                    "SUMMARY:Old Weekly\r\nUID:r1\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20260501\r\n"
+                    "SUMMARY:Last One\r\nUID:r2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+
+        g = self.G()
+        g.session_get = lambda url: Resp()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            g.google_calendar_events(self.soup(self.embed(self.CAL)), "Graduate School", "https://gradschool.umbc.edu/")
+        self.assertIn("2 events in them, 0 in the next 120 days (1 repeating, latest first date 2026-05-01)", out.getvalue())
 
     def test_scrape_keeps_events_that_share_the_page_link(self):
         import contextlib
