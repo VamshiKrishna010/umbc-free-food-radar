@@ -57,10 +57,10 @@ class DiningScraper(BaseScraper):
             events.append({
                 "title": "UMBC Dining Hall – True Grits",
                 "date": "Ongoing",
-                "description": (
+                "description": self.with_location("True Grits", (
                     "UMBC's main all-you-can-eat dining hall. Accepts meal plans and Flex points. "
                     "Check dineoncampus.com/UMBC for daily menus and hours."
-                ),
+                )),
                 "link": self.EVENTS_URL,
                 "source": "UMBC Dining",
             })

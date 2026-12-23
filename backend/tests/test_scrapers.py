@@ -842,3 +842,12 @@ class PatchDayTest(unittest.TestCase):
         events = s.scrape()
         self.assertEqual([(e["title"], e["date"]) for e in events], [("Tribute to The Mighty O'Jays", "2026-12-20")])
 
+
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class DiningHallPlaceTest(unittest.TestCase):
+    def test_dining_hall_entry_names_true_grits(self):
+        from bs4 import BeautifulSoup
+        dining = _load_real("dining_scraper")
+        events = dining.DiningScraper()._parse_page(BeautifulSoup("<main></main>", "html.parser"))
+        self.assertEqual(len(events), 1)
+        self.assertTrue(events[0]["description"].startswith("Location: True Grits — "))
