@@ -7,6 +7,21 @@ class PatchCalendarScraper(BaseScraper):
     def __init__(self):
         super().__init__("https://patch.com/maryland/baltimore/calendar")
 
+    @staticmethod
+    def day_from_link(link: str) -> str:
+        """The event's day from its link: /calendar/event/20261115/<id>/<slug> -> "2026-11-15".
+
+        The calendar cards' dates weren't found (every Patch event was "TBA"), so
+        they showed on every day and were never removed. The link always has the day.
+        """
+        m = re.search(r"/calendar/event/(\d{4})(\d{2})(\d{2})/", link or "")
+        if not m:
+            return ""
+        year, month, day = (int(g) for g in m.groups())
+        if not (1 <= month <= 12 and 1 <= day <= 31):
+            return ""
+        return f"{year:04d}-{month:02d}-{day:02d}"
+
     def scrape(self) -> List[Dict]:
         events = []
         try:
@@ -53,6 +68,8 @@ class PatchCalendarScraper(BaseScraper):
                     desc = max([p.get_text(strip=True) for p in p_tags], key=len, default=title)
 
             clean_link = href if href.startswith("http") else f"https://patch.com{href}"
+            if date_text == "TBA":
+                date_text = self.day_from_link(clean_link) or date_text
 
             events.append({
                 "title": title[:100],

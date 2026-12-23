@@ -146,6 +146,52 @@ class ValidEventTest(unittest.TestCase):
         self.assertTrue(main._is_valid_event({"id": "x", "title": "Pizza with the Provost"}))
 
 
+class RelativeDateTest(unittest.TestCase):
+    """myUMBC and Eventbrite cards say "Today 2 PM" or "Thu"; they are saved as real dates."""
+
+    TUE_DEC_22 = datetime(2026, 12, 22)
+
+    def test_days_counted_from_today(self):
+        cases = [
+            ("Today 2 PM", "Dec 22, 2026 2 PM"),
+            ("Tonight 9 PM", "Dec 22, 2026 9 PM"),
+            ("Tomorrow \u2022 6:00 PM", "Dec 23, 2026 6:00 PM"),
+            ("Thu", "Dec 24, 2026"),
+            ("Tue 1 PM", "Dec 22, 2026 1 PM"),
+            ("Mon", "Dec 28, 2026"),
+            ("Thurs 4 PM", "Dec 24, 2026 4 PM"),
+            ("Thu, Dec 24 6 PM", "Thu, Dec 24 6 PM"),
+            ("Monday, 12/28/2026", "Monday, 12/28/2026"),
+            ("Every Tuesday", "Every Tuesday"),
+            ("Saturdays", "Saturdays"),
+            ("Trending", "Trending"),
+            ("Ongoing", "Ongoing"),
+            ("", ""),
+        ]
+        for text, want in cases:
+            self.assertEqual(main.resolve_relative_date(text, self.TUE_DEC_22), want, text)
+        self.assertEqual(main.extract_calendar_date(main.resolve_relative_date("Thu 2 PM", self.TUE_DEC_22)), "2026-12-24")
+
+    def test_same_event_read_on_two_days_keeps_one_id(self):
+        saved = main._umbc_today
+        try:
+            main._umbc_today = lambda: datetime(2026, 12, 21)
+            monday = {"title": "Modern Nutcracker Ballet", "date": "Tomorrow \u2022 6:00 PM"}
+            a = main.get_event_id(monday)
+            main._umbc_today = lambda: datetime(2026, 12, 22)
+            b = main.get_event_id({"title": "Modern Nutcracker Ballet", "date": "Today \u2022 6:00 PM"})
+        finally:
+            main._umbc_today = saved
+        self.assertEqual(a, b)
+        self.assertEqual(monday["date"], "Dec 22, 2026 6:00 PM")
+
+    def test_time_only_titles_are_rejected(self):
+        for title in ("3 PM", "2:30 PM - 4 PM", "Tomorrow", "Thu", "Trending", "Weekend"):
+            self.assertFalse(main._is_valid_event({"id": "x", "title": title}), title)
+        for title in ("Taco Tuesday", "Newcomers Lunch", "3 PM Yoga"):
+            self.assertTrue(main._is_valid_event({"id": "x", "title": title}), title)
+
+
 class TimestampTest(unittest.TestCase):
     def test_supabase_formats(self):
         expected = datetime(2026, 12, 13, 14, 0, 0, 123000, tzinfo=timezone.utc)
@@ -174,6 +220,18 @@ class OldEventCleanupTest(unittest.TestCase):
         ]
         old = main._old_event_ids(rows, run_started, today=datetime(2026, 12, 13, 10, 0))
         self.assertEqual(sorted(old), ["nov12", "oct1"])
+
+    def test_undated_rows_go_once_no_source_lists_them_for_a_week(self):
+        run_started = datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc)
+        rows = [
+            {"id": "tba-old", "date": "TBA", "updated_at": "2026-12-10T10:00:00Z"},
+            {"id": "today-old", "date": "Today 2 PM", "updated_at": "2026-11-18T10:00:00Z"},
+            {"id": "weekly-6d", "date": "Every Tuesday 5 PM", "updated_at": "2026-12-17T10:00:00Z"},
+            {"id": "ongoing-now", "date": "Ongoing", "updated_at": "2026-12-23T10:00:00Z"},
+            {"id": "no-stamp", "date": "TBA"},
+        ]
+        old = main._old_event_ids(rows, run_started, today=datetime(2026, 12, 23, 5, 0))
+        self.assertEqual(sorted(old), ["tba-old", "today-old"])
 
     def test_library_class_sessions_are_removed(self):
         run_started = datetime(2026, 12, 21, 23, 0, tzinfo=timezone.utc)
