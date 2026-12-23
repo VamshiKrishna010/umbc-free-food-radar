@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import {
   parseEventDate, extractLocation, stripLocationPrefix, areaOf, extractFoodItems,
   normalizeEvent, deduplicateEvents, processEvents, zoneParts, zonedDate,
+  resolveRelativeDate, dayFromLink,
 } from '../api/_lib/events-core.js';
 
 // UMBC wall-clock text, like "2026-12-13 18:00", so failures are easy to read.
@@ -240,4 +241,58 @@ test('processEvents sends ready events as small JSON', () => {
   // It survives a trip through JSON unchanged.
   assert.deepEqual(JSON.parse(JSON.stringify(out)), out);
   assert.deepEqual(processEvents(undefined), []);
+});
+
+test('resolveRelativeDate reads "Today", "Tomorrow" and weekdays against the day the row was saved', () => {
+  // 9:30 PM in Baltimore on Tue Dec 22 is already Dec 23 in UTC: the day is still the 22nd.
+  const saved = '2026-12-23T02:30:00Z';
+  const cases = [
+    ['Today 2 PM', 'Dec 22, 2026 2 PM'],
+    ['Tonight 9 PM', 'Dec 22, 2026 9 PM'],
+    ['Tomorrow \u2022 6:00 PM', 'Dec 23, 2026 6:00 PM'],
+    ['Thu', 'Dec 24, 2026'],
+    ['Tue 1 PM', 'Dec 22, 2026 1 PM'],
+    ['Mon', 'Dec 28, 2026'],
+    ['Thursday 5:30 PM', 'Dec 24, 2026 5:30 PM'],
+    ['Thurs 4 PM', 'Dec 24, 2026 4 PM'],
+    // Left alone: a real date, a weekly event, a badge, nothing to read.
+    ['Thu, Dec 24 6 PM', 'Thu, Dec 24 6 PM'],
+    ['Monday, 12/28/2026', 'Monday, 12/28/2026'],
+    ['Every Tuesday', 'Every Tuesday'],
+    ['Saturdays', 'Saturdays'],
+    ['Trending', 'Trending'],
+    ['TBA', 'TBA'],
+  ];
+  for (const [text, want] of cases) assert.equal(resolveRelativeDate(text, saved), want, text);
+  // With no save time there is nothing to count from.
+  assert.equal(resolveRelativeDate('Today 2 PM', undefined), 'Today 2 PM');
+  assert.equal(resolveRelativeDate('Today 2 PM', 'not a time'), 'Today 2 PM');
+});
+
+test('"Today" and "Tomorrow" rows get real dates, and the same event saved on two days merges', () => {
+  const out = processEvents([
+    { id: 'a', link: 'https://www.eventbrite.com/e/nutcracker-1', title: 'Modern Nutcracker Ballet', date: 'Tomorrow \u2022 6:00 PM', updated_at: '2026-12-21T15:00:00Z', source: 'Eventbrite' },
+    { id: 'b', link: 'https://www.eventbrite.com/e/nutcracker-1', title: 'Modern Nutcracker Ballet', date: 'Today \u2022 6:00 PM', updated_at: '2026-12-22T15:00:00Z', source: 'Eventbrite' },
+    { id: 'c', title: 'Accommodations in the Workplace', date: 'Today 2 PM', updated_at: '2026-11-18T15:00:00Z' },
+  ], DEC_17);
+  assert.equal(out.length, 2);
+  assert.equal(out[0].start, '2026-12-22T23:00:00Z');
+  assert.equal(out[0].kind, 'one_time');
+  assert.deepEqual(out[0].alt_keys, ['b', 'https://www.eventbrite.com/e/nutcracker-1']);
+  assert.equal(out[1].start, '2026-11-18T19:00:00Z');
+});
+
+test('Patch events take their day from the link when the date is TBA', () => {
+  const link = 'https://patch.com/maryland/baltimore/calendar/event/20261115/b7017c22/plant-medicine-podcast';
+  assert.equal(dayFromLink(link), '2026-11-15');
+  assert.equal(dayFromLink('https://patch.com/maryland/baltimore/calendar'), '');
+  assert.equal(dayFromLink('https://evil.example/calendar/event/20261115/x/'), '');
+  assert.equal(dayFromLink('https://patch.com/a/calendar/event/20261340/x/'), '');
+  const ev = normalizeEvent({ id: 'p', title: 'Podcast', date: 'TBA', link, source: 'Patch' }, DEC_17);
+  assert.equal(at(ev.start), '2026-11-15 09:00');
+  assert.equal(ev.kind, 'one_time');
+  assert.equal(ev.timed, false);
+  // A date the card did give wins over the link.
+  const dated = normalizeEvent({ id: 'q', title: 'Podcast', date: 'Nov 16, 2026 7 PM', link }, DEC_17);
+  assert.equal(at(dated.start), '2026-11-16 19:00');
 });
