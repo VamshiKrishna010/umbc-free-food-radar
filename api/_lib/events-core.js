@@ -316,10 +316,59 @@ export function parseEventDate(rawDateStr, now = new Date()) {
   return { start: null, end: null, kind: 'ongoing', recurrence_text: s };
 }
 
+// --- Dates the source wrote relative to the day it was read ---
+
+const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WEEKDAY_INDEX = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+const RELATIVE_DAY = /^\s*(today|tonight|tomorrow)\b/i;
+const WEEKDAY_ONLY = /^\s*(sun|mon|tue|wed|thu|fri|sat)(?:day|s|rs|n|sday|nesday|rsday|urday)?\.?\b(?![,\s]*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d)(?![,\s]*\d{1,2}\/\d)/i;
+
+// "Today 2 PM", "Tomorrow • 6:00 PM" or "Thu 2 PM" (myUMBC and Eventbrite cards)
+// mean a day counted from when the scraper read the page, which is the row's
+// updated_at. Turns them into "Dec 24, 2026 2 PM" so they get a real date; a
+// weekday is the next one on or after that day. Anything else comes back as is.
+export function resolveRelativeDate(text, readAt) {
+  const s = String(text || '');
+  const read = readAt ? new Date(readAt) : null;
+  if (!read || isNaN(read.getTime())) return s;
+  const rel = s.match(RELATIVE_DAY);
+  const wk = rel ? null : s.match(WEEKDAY_ONLY);
+  if (!rel && !wk) return s;
+  const today = zoneParts(read.getTime());
+  let add = 0;
+  if (rel) {
+    add = rel[1].toLowerCase() === 'tomorrow' ? 1 : 0;
+  } else {
+    const want = WEEKDAY_INDEX[wk[1].toLowerCase()];
+    const have = new Date(Date.UTC(today.y, today.mo, today.d)).getUTCDay();
+    add = (want - have + 7) % 7;
+  }
+  const day = new Date(Date.UTC(today.y, today.mo, today.d + add));
+  const rest = s.slice((rel || wk)[0].length).replace(/^[\s,\u2022·|-]+/, '');
+  const date = `${MONTH_ABBR[day.getUTCMonth()]} ${day.getUTCDate()}, ${day.getUTCFullYear()}`;
+  return rest ? `${date} ${rest}` : date;
+}
+
+// Patch's links carry the event's day: /calendar/event/20261115/<id>/<slug>.
+const PATCH_DAY = /^https?:\/\/(?:www\.)?patch\.com\/.*\/calendar\/event\/(\d{4})(\d{2})(\d{2})\//i;
+
+export function dayFromLink(link) {
+  const m = String(link || '').match(PATCH_DAY);
+  if (!m) return '';
+  const [y, mo, d] = [+m[1], +m[2], +m[3]];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return '';
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
+
 // One Supabase row as the page uses it, with start and end as Dates.
 export function normalizeEvent(item, now = new Date()) {
-  const rawDate = item.date || item.start_at || '';
-  const dateParsed = parseEventDate(rawDate, now);
+  const rawDate = resolveRelativeDate(item.date || item.start_at || '', item.updated_at);
+  let dateParsed = parseEventDate(rawDate, now);
+  if (!dateParsed.start && dateParsed.kind !== 'recurring') {
+    // No date in the text ("TBA" on every Patch event): the link may carry the day.
+    const linkDay = dayFromLink(item.link);
+    if (linkDay) dateParsed = parseEventDate(linkDay, now);
+  }
   const textAll = `${item.title || ''} ${item.description || ''}`;
   const foodItems = extractFoodItems(textAll, item.food_keyword);
   const location = extractLocation(item.description, item.location);
