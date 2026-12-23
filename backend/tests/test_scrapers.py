@@ -426,6 +426,15 @@ class MyUMBCListingTest(unittest.TestCase):
         self.assertEqual([e["title"] for e in events], ["Pizza Social Night"])
         self.assertIn("no place in the event boxes", log)
 
+    def test_badge_before_the_date_and_a_time_in_the_heading(self):
+        # Seen in saved rows: date "Trending" and title "3 PM" for one card.
+        page = ("<div class='event-item'><span>Trending</span><span>Thu</span><span>3 PM</span>"
+                "<strong>3 PM</strong><a href='/events/160829'>Community Meeting on Trans Student Issues</a>"
+                "<div class='location'>The Commons : 329</div></div>")
+        events, _ = self.scrape(page)
+        self.assertEqual([e["title"] for e in events], ["Community Meeting on Trans Student Issues"])
+        self.assertEqual(events[0]["date"], "Thu 3 PM")
+
     def test_says_why_when_nothing_found(self):
         events, log = self.scrape("<title>Login</title><ul><li><a href='/groups/x/events/5'>Thing</a></li></ul>")
         self.assertEqual(events, [])
@@ -815,3 +824,21 @@ class MyUMBCGroupPlaceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class PatchDayTest(unittest.TestCase):
+    def test_day_comes_from_the_link_when_the_card_has_none(self):
+        from bs4 import BeautifulSoup
+        patch = _load_real("patch_scraper")
+        P = patch.PatchCalendarScraper
+        self.assertEqual(P.day_from_link("https://patch.com/maryland/baltimore/calendar/event/20261115/b7/x"), "2026-11-15")
+        self.assertEqual(P.day_from_link("https://patch.com/maryland/baltimore/calendar"), "")
+        self.assertEqual(P.day_from_link("https://patch.com/a/calendar/event/20261332/b/x"), "")
+        page = ("<article><a href='/maryland/baltimore/calendar/event/20261220/c47f/tribute'>"
+                "<h3>Tribute to The Mighty O'Jays</h3></a></article>")
+        s = P()
+        s.get_soup = lambda url: BeautifulSoup(page, "html.parser")
+        events = s.scrape()
+        self.assertEqual([(e["title"], e["date"]) for e in events], [("Tribute to The Mighty O'Jays", "2026-12-20")])
+

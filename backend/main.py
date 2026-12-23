@@ -142,6 +142,56 @@ def extract_calendar_date(s: str, today: Optional[datetime] = None, legacy_year:
     return re.sub(r"[^a-z0-9]+", "", s_low)[:15]
 
 
+_RELATIVE_DAY_RE = re.compile(r"^\s*(today|tonight|tomorrow)\b", re.I)
+_WEEKDAY_ONLY_RE = re.compile(
+    r"^\s*(sun|mon|tue|wed|thu|fri|sat)(?:day|s|rs|n|sday|nesday|rsday|urday)?\.?\b"
+    r"(?![,\s]*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d)"
+    r"(?![,\s]*\d{1,2}/\d)",
+    re.I,
+)
+_WEEKDAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+_MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def _umbc_today() -> datetime:
+    """Today's date on UMBC's clock (the runner's clock is UTC)."""
+    try:
+        from zoneinfo import ZoneInfo
+        now = datetime.now(ZoneInfo("America/New_York"))
+    except Exception:
+        now = datetime.now(timezone.utc) - timedelta(hours=5)
+    return datetime(now.year, now.month, now.day)
+
+
+def resolve_relative_date(text: str, today: Optional[datetime] = None) -> str:
+    """Turn "Today 2 PM", "Tomorrow • 6:00 PM" or "Thu 2 PM" into "Dec 24, 2026 2 PM".
+
+    myUMBC and Eventbrite cards say when an event is counted from the day the
+    page is read. Saved as is, "Today 2 PM" never gets a real date: it showed on
+    every day, was never pruned, and the same event read on two days got two IDs.
+    A weekday on its own is the next one on or after today. Text with a real
+    date ("Thu, Dec 24") or anything else comes back unchanged. Same rule as
+    resolveRelativeDate in api/_lib/events-core.js.
+    """
+    s = str(text or "")
+    rel = _RELATIVE_DAY_RE.match(s)
+    wk = None if rel else _WEEKDAY_ONLY_RE.match(s)
+    if not rel and not wk:
+        return s
+    today = today or _umbc_today()
+    base = datetime(today.year, today.month, today.day)
+    if rel:
+        add = 1 if rel.group(1).lower() == "tomorrow" else 0
+        match = rel
+    else:
+        add = (_WEEKDAYS[wk.group(1).lower()] - base.weekday()) % 7
+        match = wk
+    day = base + timedelta(days=add)
+    rest = re.sub(r"^[\s,\u2022\u00b7|-]+", "", s[match.end():])
+    date = f"{_MONTH_ABBR[day.month - 1]} {day.day}, {day.year}"
+    return f"{date} {rest}" if rest else date
+
+
 def extract_numeric_event_id(link: str) -> str:
     """Extract UMBC's underlying numeric event ID if present in the link or ID string."""
     m = _EVENT_NUMERIC_ID_RE.search(link or "")
@@ -202,6 +252,10 @@ def get_event_id(ev: dict) -> str:
     Guarantees cross-website deduplication across all feeds.
     """
     title = (ev.get("title") or "").strip()
+    # "Today 2 PM" becomes a real date first, so the event keeps one ID whichever
+    # day it is read on (this also fixes the saved date).
+    if ev.get("date"):
+        ev["date"] = resolve_relative_date(ev["date"])
     date = (ev.get("date") or "").strip()
     if title:
         return f"ev_{compute_event_fingerprint_hash(title, date)}"
@@ -292,7 +346,22 @@ def _is_valid_event(event: dict) -> bool:
         return False
     if re.match(r'^(Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s', title) and len(title) < 15:
         return False
+    if is_when_only(title):
+        return False
     return True
+
+
+# A card's time or day picked up as its title ("3 PM", "Tomorrow", "Thu").
+_WHEN_ONLY_RE = re.compile(
+    r"^(?:\d{1,2}(?::\d{2})?\s*(?:am|pm)(?:\s*[-\u2013]\s*\d{1,2}(?::\d{2})?\s*(?:am|pm))?"
+    r"|today|tonight|tomorrow|trending|new|featured|weekend"
+    r"|(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?)$",
+    re.I,
+)
+
+
+def is_when_only(title: str) -> bool:
+    return bool(_WHEN_ONLY_RE.match((title or "").strip()))
 
 
 def _dedupe_events(events_list: list) -> list:
@@ -423,6 +492,8 @@ def _cleanup_stale_duplicates():
 # Rows whose day is more than this many days past, and that no source listed in
 # this run, are deleted so the table (and every page load) doesn't grow forever.
 PRUNE_AFTER_DAYS = 30
+# Rows with no real day are removed once no run has listed them for this long.
+UNDATED_STALE_DAYS = 7
 _DAY_KEY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -449,12 +520,15 @@ COURSE_SESSION = re.compile(r"^\s*[A-Z]{2,4}\s?\d{3}[A-Z]?\b")
 def _old_event_ids(rows: List[Dict[str, Any]], run_started: datetime, today: Optional[datetime] = None) -> List[str]:
     """IDs of rows dated more than PRUNE_AFTER_DAYS ago that this run didn't refresh.
 
-    Rows without a real day (weekly, "Ongoing", TBA) are kept. Rows a source still
-    lists were re-saved this run (updated_at >= run_started), so they are kept too.
+    Rows without a real day (weekly, "Ongoing", TBA) are kept while a source lists
+    them, and removed once no run has re-saved them for UNDATED_STALE_DAYS. Rows a
+    source still lists were re-saved this run (updated_at >= run_started), so they
+    are kept too.
     Library class sessions that this run didn't refresh go whatever their date.
     """
     today = today or datetime.now()
     cutoff = (datetime(today.year, today.month, today.day) - timedelta(days=PRUNE_AFTER_DAYS)).strftime("%Y-%m-%d")
+    undated_cutoff = run_started - timedelta(days=UNDATED_STALE_DAYS)
     old_ids = []
     for row in rows:
         rid = str(row.get("id") or "")
@@ -467,7 +541,13 @@ def _old_event_ids(rows: List[Dict[str, Any]], run_started: datetime, today: Opt
             old_ids.append(rid)
             continue
         day = extract_calendar_date(str(row.get("date") or ""), today=today)
-        if not _DAY_KEY_RE.fullmatch(day) or day >= cutoff:
+        if not _DAY_KEY_RE.fullmatch(day):
+            # No real day (weekly, "Ongoing", TBA, an old "Today 2 PM"): kept while
+            # a source still lists it, removed once none has for a week.
+            if updated is not None and updated < undated_cutoff:
+                old_ids.append(rid)
+            continue
+        if day >= cutoff:
             continue
         if refreshed:
             continue
@@ -484,8 +564,8 @@ def _prune_old_events(run_started: datetime):
     if not old_ids:
         print("  [PRUNE] No old events to remove.")
         return
-    print(f"  [PRUNE] Removing {len(old_ids)} event(s) dated more than {PRUNE_AFTER_DAYS} days ago"
-          f" or Library class sessions...")
+    print(f"  [PRUNE] Removing {len(old_ids)} event(s) dated more than {PRUNE_AFTER_DAYS} days ago,"
+          f" undated ones no source has listed for {UNDATED_STALE_DAYS} days, or Library class sessions...")
     batch_size = 100
     for i in range(0, len(old_ids), batch_size):
         batch = old_ids[i : i + batch_size]
@@ -520,7 +600,7 @@ def save_events(events_list: list):
         row = {
             "id": row_id,
             "title": event.get("title", ""),
-            "date": event.get("date", ""),
+            "date": resolve_relative_date(event.get("date", "")),
             "description": event.get("description", ""),
             "link": event.get("link", ""),
             "food_keyword": event.get("food_keyword", ""),

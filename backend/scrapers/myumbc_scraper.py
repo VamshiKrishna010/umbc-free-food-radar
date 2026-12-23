@@ -12,6 +12,24 @@ _JUNK_TITLES = {
 }
 
 
+# A card's time or day on its own, picked up as a title by mistake.
+_WHEN_ONLY = re.compile(
+    r'^(?:\d{1,2}(?::\d{2})?\s*(?:am|pm)(?:\s*[-\u2013]\s*\d{1,2}(?::\d{2})?\s*(?:am|pm))?'
+    r'|today|tonight|tomorrow|trending|new|featured|weekend'
+    r'|(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?)$',
+    re.I,
+)
+# Labels myUMBC puts on a card before the date.
+_BADGES = {'trending', 'new', 'featured', 'featured events', 'weekend', 'free food', 'online'}
+# A part that says when: a day word, a weekday, a month and day, or a slash date.
+_DATE_PART = re.compile(
+    r'^\s*(today|tonight|tomorrow|(sun|mon|tue|wed|thu|fri|sat)[a-z]*\b)'
+    r'|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b'
+    r'|\b\d{1,2}/\d{1,2}(/\d{2,4})?\b',
+    re.I,
+)
+
+
 class MyUMBCScraper(BaseScraper):
     """Scraper for the myUMBC Events calendar (https://my.umbc.edu/events)."""
 
@@ -33,7 +51,34 @@ class MyUMBCScraper(BaseScraper):
             return False
         if re.match(r'^(mon|tue|wed|thu|fri|sat|sun),?\s', stripped):
             return False
+        # The card's time or day ("3 PM", "Tomorrow", "Thu") is not a title.
+        if _WHEN_ONLY.match(stripped):
+            return False
         return True
+
+    @staticmethod
+    def _pick_date(parts: List[str]) -> str:
+        """The date from a card's text parts, skipping badges like "Trending" or "New".
+
+        Cards start with the day ("Today", "Thu", "Dec 3"), sometimes after a badge,
+        and the time can be the next part. With no part that looks like a date, the
+        first part that isn't a badge is kept, as before; "" if there is none.
+        """
+        def with_time(i: int) -> str:
+            date = parts[i]
+            if i + 1 < len(parts) and re.search(r'\b(am|pm)\b', parts[i + 1], re.I) and len(parts[i + 1]) <= 20:
+                date += " " + parts[i + 1]
+            return date
+
+        first = None
+        for i, part in enumerate(parts[:4]):
+            if part.strip().lower() in _BADGES:
+                continue
+            if first is None:
+                first = i
+            if _DATE_PART.search(part):
+                return with_time(i)
+        return with_time(first) if first is not None else ""
 
     @staticmethod
     def _boxes(a) -> str:
@@ -88,6 +133,10 @@ class MyUMBCScraper(BaseScraper):
                 heading = container.find(['h3', 'h4', 'strong'])
                 if title_box and container in title_box.parents and self._is_valid_title(a.get_text(strip=True)):
                     title = a.get_text(strip=True)
+                elif heading and self._is_valid_title(heading.get_text(strip=True)):
+                    title = heading.get_text(strip=True)
+                elif self._is_valid_title(a.get_text(strip=True)):
+                    title = a.get_text(strip=True)
                 elif heading:
                     title = heading.get_text(strip=True)
                 elif len(text_parts) > 2:
@@ -97,10 +146,7 @@ class MyUMBCScraper(BaseScraper):
                     no_title += 1
                     continue
 
-                if len(text_parts) > 0:
-                    date = text_parts[0]
-                    if len(text_parts) > 1 and ("AM" in text_parts[1] or "PM" in text_parts[1]):
-                        date += " " + text_parts[1]
+                date = self._pick_date(text_parts)
 
                 raw_desc = " ".join(text_parts)
                 description = re.sub(r'\s*(View More|Read More|See More)\s*', ' ', raw_desc, flags=re.IGNORECASE).strip()
