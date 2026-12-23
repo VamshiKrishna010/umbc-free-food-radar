@@ -318,6 +318,25 @@ Today the API (`api/events.js`) only reads the Supabase table and hands every ro
 ### How I checked
 - New tests for repeats (weekly with skipped and moved dates, monthly, yearly, the 31st, a rule that never matches, daylight saving, UTC rules, rules it can't read), the Library calendar and its class sessions, group places, the prune step and the log lines. `npm test`: 30 web tests and 70 scraper tests pass. Scraper runs on GitHub after each push. Read the live event list once: Library rows had real events (workshops, Sneak Peeks, lectures) and two class sessions, which led to the course-code skip.
 
+## 2026-12-23
+
+### Fixed: events with "Today 2 PM", "Thu" or no date at all showed on every day (backlog 26)
+- **Found by:** reading the live `/api/events` once. At least 73 events had no real date (kind "ongoing"), so they showed under every day and were never pruned: 43 Patch (all "TBA", some from October), 15 myUMBC ("Today 2 PM", "Tomorrow 11:30 AM", "Thu", or a badge like "Trending" with the time "3 PM" as the title), 13 Eventbrite ("Today • 6:00 PM", "Tomorrow • 6:00 PM"). The same Eventbrite ballet was listed twice, once saved as "Tomorrow" and once as "Today".
+- **API** (`api/_lib/events-core.js`): `resolveRelativeDate` reads "Today", "Tonight", "Tomorrow" and a weekday on its own against the row's `updated_at` (when the scraper read the page), on UMBC's clock; a weekday is the next one on or after that day. Text with a real date ("Thu, Dec 24"), weekly text ("Every Tuesday", "Saturdays") and badges are left as they were. `dayFromLink` takes the day from Patch links (`/calendar/event/20261115/...`) when the date is TBA. This fixes the rows already saved, with no re-scrape.
+- **Scraper** (`backend/main.py`, `myumbc_scraper.py`, `patch_scraper.py`): `resolve_relative_date` saves those dates as real dates before the ID is made, so an event keeps one ID whichever day it's read on. Patch events take the day from the link. myUMBC cards skip badges ("Trending", "New", "Featured", "Weekend") when picking the date, and a time is never the title (the link text is tried instead). Titles that are only a time or a day ("3 PM", "Tomorrow", "Thu") are rejected.
+- **Prune:** rows with no real day that no source has listed for 7 days are deleted (before, undated rows were kept forever). Weekly and "Ongoing" rows a source still lists are re-saved every run, so they stay.
+- **One-time effects:** events saved as "Today ..." or Patch "TBA" get a new ID the next time they're read, so their old copies stay up to 7 days (the API merges the two, since both now have the same date). If Discord alerts work again, those events could be announced once more.
+- **Not checked:** the myUMBC and Patch pages themselves (both are blocked from the cloud box), so the badge handling is built from the saved rows, not the page. Check after the next scrape that the "ongoing" count in the live list drops and Patch events show on their days.
+
+### Fixed: the dining hall entry had no place (part of backlog 25)
+- `dining_scraper.py`: the always-there "UMBC Dining Hall – True Grits" entry now says "Location: True Grits", so it shows under Near: Residence halls.
+
+### Couldn't do this run
+- Places for Career Center, Baltimore Magazine and Patch (backlog 25), and Tickets (21): their pages can't be read from the cloud box, so there's no markup to build from. A way to see them is a scraper log line per source with the first card's tags, like the myUMBC one.
+
+### How I checked
+- New tests: relative dates in the API (UTC server, a 9:30 PM Baltimore save that is already the next day in UTC), the Today/Tomorrow merge, Patch link days; in Python the same dates, one ID across two days, time-only titles, the undated prune, a myUMBC card with a badge and a time heading, Patch link days through the scraper, and the dining place. `npm test`: 33 web tests and 77 scraper tests pass; the server tests also pass with the clock in India, Los Angeles and New York.
+
 ## Backlog (ranked, Dec 11 2026 review)
 
 Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first, then features, each roughly in the order I'd do them. Size: tiny (minutes), small (one run), medium (a run or two), large (several runs).
@@ -355,9 +374,17 @@ Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first
 
 24. **Done Dec 21.** ~~The Grad School's Google Calendars show nothing upcoming.~~ Repeats are listed now; the calendars simply have nothing after Dec 18 2026 yet. Check again once spring events are posted. Small.
 
-25. **Places for Career Center, Library cards and some Library calendar events, Dining, Baltimore Magazine and Patch.** All still "0 with a place". The Library cards link to myUMBC group events, which have places on their own pages. Small each.
+25. **Places for Career Center, Library cards and some Library calendar events, Baltimore Magazine and Patch.** (Dining's hall entry done Dec 23.) All still "0 with a place". The Library cards link to myUMBC group events, which have places on their own pages. Small each.
 
 **Next up (Dec 21):** 23 needs a new Discord webhook from you. Then 25 (places for the sources that have none), 21 (Tickets), and check the Near chip on a real phone. 3 still waits on the Discord invite link. Run `npm test` before every push.
+
+26. **Done Dec 23.** ~~Events with "Today 2 PM", "Thu" or "TBA" dates show on every day and are never removed.~~ 73 in the live list (Patch, myUMBC, Eventbrite).
+
+27. **Career Center saves its page heading as an event.** A row titled "Career Fairs & Events", dated TBA, links to the Career Center page itself. Skip events whose link is the page being read. Needs the page to check. Tiny.
+
+28. **GitHub Actions warns that Node 20 is going away.** `actions/checkout` and `actions/setup-python` are pinned to Node 20 versions in both workflows. Bump them to their newest major versions (pinned by commit). Tiny.
+
+29. **Patch lists all of Baltimore, not UMBC.** Its 20 events a run are city events (concerts, NFL "countdown" posts). Consider dropping the source or keeping only events that mention UMBC or Catonsville. Your call.
 
 ### Features
 1. **Done Dec 12.** ~~Cache the event list at Vercel's edge.~~ `api/events.js` sends `no-store`, so every visit hits Supabase (several requests once the table passes 1,000 rows). The scraper runs about every half hour, so `s-maxage=60, stale-while-revalidate=300` would make loads faster and cut database calls a lot. Also eases bug 9. Small.
