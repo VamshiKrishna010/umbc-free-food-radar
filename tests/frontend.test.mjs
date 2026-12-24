@@ -186,3 +186,43 @@ test('events from the API, or from the offline copy, get real dates back', () =>
   assert.equal(odd[0].start, null);
   assert.equal(app.eventsFromWire(undefined).length, 0);
 });
+
+test('a full browser storage does not hide the fresh list, and the offline copy knows its age', () => {
+  const app = loadApp(DEC_17);
+  const events = fromApi(app, [
+    { id: 'a', title: 'Pizza', date: 'Dec 18, 2026 6 PM - 8 PM', description: 'x'.repeat(500) },
+  ]);
+  const store = new Map();
+  const roomy = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+  const savedAt = new Date('2026-12-17T15:00:00Z');
+  assert.equal(app.saveOfflineCopy(events, savedAt, roomy), true);
+  const copy = app.readOfflineCopy(roomy);
+  assert.equal(copy.events.length, 1);
+  assert.equal(at(copy.events[0].start), '2026-12-18 18:00');
+  assert.equal(copy.savedAt.toISOString(), savedAt.toISOString());
+
+  // Storage that only takes small values: the copy drops descriptions.
+  const small = { ...roomy, setItem: (k, v) => { if (String(v).length > 600) throw new Error('QuotaExceededError'); store.set(k, String(v)); } };
+  assert.equal(app.saveOfflineCopy(events, savedAt, small), true);
+  assert.equal(app.readOfflineCopy(roomy).events[0].description, '');
+
+  // Storage that takes nothing: no throw, and the older copy stays.
+  const full = { ...roomy, setItem: () => { throw new Error('QuotaExceededError'); } };
+  assert.equal(app.saveOfflineCopy(events, new Date(), full), false);
+  assert.equal(app.readOfflineCopy(roomy).events.length, 1);
+
+  // Copies from older versions were a bare array with no time.
+  const old = { getItem: () => JSON.stringify([{ id: 'b', title: 'Tea' }]) };
+  assert.equal(app.readOfflineCopy(old).events.map((e) => e.id).join(), 'b');
+  assert.equal(app.readOfflineCopy(old).savedAt, null);
+  assert.equal(app.readOfflineCopy({ getItem: () => '{oops' }).events.length, 0);
+
+  const now = new Date('2026-12-17T18:00:00Z');
+  assert.equal(app.offlineLabel(null, now), 'Offline (saved copy)');
+  assert.equal(app.offlineLabel(new Date('2026-12-17T17:20:00Z'), now), 'Offline, list from 40 min ago');
+  assert.equal(app.offlineLabel(savedAt, now), 'Offline, list from 3 h ago');
+  assert.equal(app.offlineLabel(new Date('2026-12-14T18:00:00Z'), now), 'Offline, list from 3 days ago');
+});
