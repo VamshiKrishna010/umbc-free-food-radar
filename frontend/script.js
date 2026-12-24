@@ -192,6 +192,50 @@
       .map(fromWire);
   }
 
+  // --- Offline copy ---
+  // The last good list is kept in localStorage with the time it was fetched, so
+  // the app still opens on bad Wi-Fi and can say how old the list is. Older
+  // versions kept a bare array; that is still read (with no time).
+  // Returns true when a copy was kept. If the browser's storage is full, a copy
+  // without descriptions is tried; failing that, the older copy (with its own
+  // time) stays, and the fresh list on screen is not affected.
+  function saveOfflineCopy(events, savedAt = new Date(), storage = localStorage) {
+    const attempts = [
+      events,
+      events.map((e) => ({ ...e, description: '' })),
+    ];
+    for (const list of attempts) {
+      try {
+        storage.setItem(STORAGE_KEY_CACHE, JSON.stringify({ saved_at: savedAt.toISOString(), events: list }));
+        return true;
+      } catch (_) { /* storage full or blocked */ }
+    }
+    return false;
+  }
+
+  function readOfflineCopy(storage = localStorage) {
+    try {
+      const raw = JSON.parse(storage.getItem(STORAGE_KEY_CACHE) || 'null');
+      const list = Array.isArray(raw) ? raw : (raw && raw.events);
+      const savedAt = raw && !Array.isArray(raw) && raw.saved_at ? new Date(raw.saved_at) : null;
+      return {
+        events: eventsFromWire(list),
+        savedAt: savedAt && !isNaN(savedAt.getTime()) ? savedAt : null,
+      };
+    } catch (_) {
+      return { events: [], savedAt: null };
+    }
+  }
+
+  function offlineLabel(savedAt, now = new Date()) {
+    if (!savedAt) return 'Offline (saved copy)';
+    const mins = Math.max(0, Math.round((now - savedAt) / MIN));
+    if (mins < 60) return `Offline, list from ${mins <= 1 ? 'a minute' : `${mins} min`} ago`;
+    const hours = Math.round(mins / 60);
+    if (hours < 48) return `Offline, list from ${hours} h ago`;
+    return `Offline, list from ${Math.round(hours / 24)} days ago`;
+  }
+
   // Bookmarks are keyed by event id. Older versions of the event page saved the
   // event's link instead (and a merged duplicate has its own id), so move those
   // over to the id the app uses. Runs after each load; does nothing once clean.
@@ -232,20 +276,17 @@
       const data = await res.json();
       allEvents = eventsFromWire(data);
       lastFetchTime = new Date();
-      localStorage.setItem(STORAGE_KEY_CACHE, JSON.stringify(allEvents));
+      // A full browser storage must not make a good answer look like a failure.
+      saveOfflineCopy(allEvents, lastFetchTime);
       updateFreshnessLabel();
     } catch (err) {
       console.warn('API fetch failed, reading from cache:', err);
-      try {
-        const cached = JSON.parse(localStorage.getItem(STORAGE_KEY_CACHE) || '[]');
-        if (cached && cached.length) {
-          allEvents = eventsFromWire(cached);
-          freshnessEl.textContent = 'Offline (cached data)';
-        } else {
-          freshnessEl.textContent = 'Could not load data';
-        }
-      } catch (e) {
-        freshnessEl.textContent = 'Offline';
+      const copy = readOfflineCopy();
+      if (copy.events.length) {
+        allEvents = copy.events;
+        freshnessEl.textContent = offlineLabel(copy.savedAt);
+      } else {
+        freshnessEl.textContent = 'Could not load data';
       }
     }
 
@@ -1522,6 +1563,7 @@
       localIsoDate, safeHttpUrl, isSafeId, isLegacyLinkId,
       icsText, icsFold, buildIcs, fromWire, eventsFromWire,
       isUpcoming, savedBadgeCount,
+      saveOfflineCopy, readOfflineCopy, offlineLabel,
     };
   }
 
