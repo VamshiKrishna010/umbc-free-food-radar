@@ -1,4 +1,4 @@
-const CACHE_NAME = 'umbc-food-radar-v5';
+const CACHE_NAME = 'umbc-food-radar-v6';
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
@@ -52,14 +52,42 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
+  // Network-first for the page. Each good answer for the main page is kept as
+  // "/" (not event.html, which only redirects), so the app
+  // still opens with no connection (script.js then shows its saved list).
+  // Before, nothing ever stored "/", so offline visits got the browser's error.
   if (e.request.mode === 'navigate' || e.request.destination === 'document') {
     e.respondWith(
-      fetch(e.request).catch(() =>
-        caches.match('/').then((r) => r || caches.match(e.request))
-      )
+      fetch(e.request)
+        .then((res) => {
+          if (res.ok && res.type === 'basic' && url.origin === self.location.origin && (url.pathname === '/' || url.pathname === '/index.html')) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('/', clone));
+          }
+          return res;
+        })
+        .catch(() =>
+          caches.match('/').then((r) => r || caches.match(e.request))
+        )
     );
     return;
   }
+
+  // Fonts and icons: from the cache when there, else from the network, and
+  // kept for next time so the offline page looks the same.
+  if (url.origin === self.location.origin && (e.request.destination === 'font' || e.request.destination === 'image')) {
+    e.respondWith(
+      caches.match(e.request).then((r) => r || fetch(e.request).then((res) => {
+        if (res.ok) {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(e.request, clone));
+        }
+        return res;
+      }))
+    );
+    return;
+  }
+
   e.respondWith(
     caches.match(e.request).then((r) => r || fetch(e.request))
   );
