@@ -337,6 +337,29 @@ Today the API (`api/events.js`) only reads the Supabase table and hands every ro
 ### How I checked
 - New tests: relative dates in the API (UTC server, a 9:30 PM Baltimore save that is already the next day in UTC), the Today/Tomorrow merge, Patch link days; in Python the same dates, one ID across two days, time-only titles, the undated prune, a myUMBC card with a badge and a time heading, Patch link days through the scraper, and the dining place. `npm test`: 33 web tests and 77 scraper tests pass; the server tests also pass with the clock in India, Los Angeles and New York.
 
+## 2026-12-24
+
+### Fixed: the Career Center saved its own page heading as an event (backlog 27)
+- `careers_scraper.py`: the "career-fair" link pattern matched the page's own heading link and menu links, so a row titled "Career Fairs & Events", dated TBA and linking back to the page, was saved every run. Links back to either listing page (any scheme, `www.`, trailing slash, query or `#` ignored) are skipped now. If that heading was the only match, the page falls through to the second strategy as it should.
+- **Not checked:** the live page (blocked from the cloud box). Built from the saved row's title and link. The old row is pruned by the 7-day rule for undated rows once the scraper stops listing it.
+
+### Changed: workflows on Node 24 actions (backlog 28)
+- Both workflows: `actions/checkout` v4.2.2 to v7.0.1 and `actions/setup-python` v5.4.0 to v7.1.0, still pinned by commit (tags checked against the action repos). Neither workflow uses an input those versions removed (`pip-install`), and Python 3.14 is still offered.
+
+### Fixed: a full browser storage swapped the fresh list for an old one (new bug 30)
+- **Bug:** `loadData` in `script.js` saved the list to localStorage inside the same `try` as the fetch. When storage was full (the list is large, and some browsers cap storage at about 5 MB), the save threw, so a good answer went down the "offline" path: the page showed the older saved list and said "Offline (cached data)".
+- **Fix:** `saveOfflineCopy` keeps the list with the time it was fetched; if storage is full it tries again without descriptions, and if that fails it keeps the older copy and moves on. `readOfflineCopy` also reads the old bare-array copies. Offline, the label now says how old the list is ("Offline, list from 3 h ago").
+
+### Fixed: the site didn't open offline (new bug 31)
+- **Bug:** `sw.js` fell back to the cached "/" for an offline visit, but nothing ever stored "/", so offline visits got the browser's error page even though script.js had a saved list ready.
+- **Fix:** the main page is cached on each good visit (not `event.html`, which only redirects), and fonts and icons are cached when first loaded. Cache name v6, `script.js?v=19`.
+
+### How I checked
+- New tests: Career Center heading and self-links (fail before the fix), and the offline copy with full, nearly full and empty storage, old copies and the age label (fail before). `npm test`: 34 web tests and 79 scraper tests pass.
+- jsdom (in /tmp, not the repo) with index.html + script.js: with storage full, before the fix the page showed the old saved event and "Offline (cached data)"; after, the fresh event and "Updated just now". Offline with a 3-hour-old copy it shows the events and "Offline, list from 3 h ago".
+- A small Node harness ran `sw.js` with a fake cache: after one online visit, an offline visit gets the main page, and event.html doesn't replace it.
+- **Not tried:** a real phone or browser going offline, and the live site (its host is blocked from the cloud box).
+
 ## Backlog (ranked, Dec 11 2026 review)
 
 Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first, then features, each roughly in the order I'd do them. Size: tiny (minutes), small (one run), medium (a run or two), large (several runs).
@@ -380,11 +403,15 @@ Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first
 
 26. **Done Dec 23.** ~~Events with "Today 2 PM", "Thu" or "TBA" dates show on every day and are never removed.~~ 73 in the live list (Patch, myUMBC, Eventbrite).
 
-27. **Career Center saves its page heading as an event.** A row titled "Career Fairs & Events", dated TBA, links to the Career Center page itself. Skip events whose link is the page being read. Needs the page to check. Tiny.
+27. **Done Dec 24.** ~~Career Center saves its page heading as an event.~~ A row titled "Career Fairs & Events", dated TBA, links to the Career Center page itself. Skip events whose link is the page being read. Needs the page to check. Tiny.
 
-28. **GitHub Actions warns that Node 20 is going away.** `actions/checkout` and `actions/setup-python` are pinned to Node 20 versions in both workflows. Bump them to their newest major versions (pinned by commit). Tiny.
+28. **Done Dec 24.** ~~GitHub Actions warns that Node 20 is going away.~~ `actions/checkout` and `actions/setup-python` are pinned to Node 20 versions in both workflows. Bump them to their newest major versions (pinned by commit). Tiny.
 
 29. **Patch lists all of Baltimore, not UMBC.** Its 20 events a run are city events (concerts, NFL "countdown" posts). Consider dropping the source or keeping only events that mention UMBC or Catonsville. Your call.
+
+30. **Done Dec 24.** ~~A full browser storage makes the site show its old saved list.~~ The save to localStorage threw inside the fetch's `try`, so a good answer was treated as a failure.
+
+31. **Done Dec 24.** ~~The site doesn't open offline.~~ The service worker's offline fallback was the cached "/", which was never stored.
 
 ### Features
 1. **Done Dec 12.** ~~Cache the event list at Vercel's edge.~~ `api/events.js` sends `no-store`, so every visit hits Supabase (several requests once the table passes 1,000 rows). The scraper runs about every half hour, so `s-maxage=60, stale-while-revalidate=300` would make loads faster and cut database calls a lot. Also eases bug 9. Small.
