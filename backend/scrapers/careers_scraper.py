@@ -33,6 +33,20 @@ class CareersScraper(BaseScraper):
 
         return all_events
 
+    @staticmethod
+    def _same_page(link: str) -> bool:
+        """True when a link points back at one of the listing pages being read.
+
+        The Career Fairs page has its own heading link (and the menu links to
+        both pages), which the "career-fair" pattern below would otherwise save
+        as an event titled "Career Fairs & Events" with no date.
+        """
+        def norm(u: str) -> str:
+            u = (u or "").split("#", 1)[0].split("?", 1)[0].strip().lower()
+            u = re.sub(r"^https?://(www\.)?", "", u)
+            return u.rstrip("/")
+        return norm(link) in {norm(u) for u, _ in CareersScraper.URLS}
+
     def _parse_page(self, soup, source_label: str, page_url: str) -> List[Dict]:
         events = []
         seen_titles = set()
@@ -45,6 +59,8 @@ class CareersScraper(BaseScraper):
         for a in soup.find_all("a", href=event_link_pattern):
             href = a.get("href", "")
             link = href if href.startswith("http") else self.BASE_URL + href
+            if self._same_page(link):
+                continue
             container = a.find_parent(["article", "div", "li"])
             title_el = container.find(["h2", "h3", "h4"]) if container else None
             title = title_el.get_text(strip=True) if title_el else a.get_text(strip=True)[:200]

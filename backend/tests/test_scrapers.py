@@ -851,3 +851,28 @@ class DiningHallPlaceTest(unittest.TestCase):
         events = dining.DiningScraper()._parse_page(BeautifulSoup("<main></main>", "html.parser"))
         self.assertEqual(len(events), 1)
         self.assertTrue(events[0]["description"].startswith("Location: True Grits — "))
+
+
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class CareerCenterSelfLinkTest(unittest.TestCase):
+    PAGE = """<main><div class="hero"><h2>Career Fairs &amp; Events</h2>
+    <a href="https://careers.umbc.edu/employers/career-fairs-events/">Career Fairs &amp; Events</a></div>
+    <div class="card"><h3>Spring Career Fair</h3><p>Feb 12, 11 AM - 3 PM. Meet 100+ employers.</p>
+    <a href="https://app.joinhandshake.com/stu/career_fairs/55">Register</a></div>
+    <div class="menu"><a href="/tools/workshops/">Workshops</a></div></main>"""
+
+    def test_page_heading_is_not_an_event(self):
+        from bs4 import BeautifulSoup
+        careers = _load_real("careers_scraper")
+        events = careers.CareersScraper()._parse_page(
+            BeautifulSoup(self.PAGE, "html.parser"), "Career Center",
+            "https://careers.umbc.edu/employers/career-fairs-events/")
+        self.assertEqual([e["title"] for e in events], ["Spring Career Fair"])
+        self.assertTrue(events[0]["link"].startswith("https://app.joinhandshake.com/"))
+
+    def test_same_page_ignores_scheme_slash_and_query(self):
+        careers = _load_real("careers_scraper")
+        same = careers.CareersScraper._same_page
+        self.assertTrue(same("http://www.careers.umbc.edu/employers/career-fairs-events?ref=nav#top"))
+        self.assertTrue(same("https://careers.umbc.edu/tools/workshops"))
+        self.assertFalse(same("https://careers.umbc.edu/events/event/123"))
