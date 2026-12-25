@@ -73,6 +73,31 @@ test('parseEventDate: slash and ISO dates', () => {
   }
 });
 
+test('parseEventDate: "noon" and "midnight" are times', () => {
+  const cases = [
+    ['Jan 12 noon', '2027-01-12 12:00', '2027-01-12 13:00'],
+    ['Jan 12, 2027 Noon - 1 PM', '2027-01-12 12:00', '2027-01-12 13:00'], // was 1 to 2 PM
+    ['Jan 12, 2027 12 noon - 2 PM', '2027-01-12 12:00', '2027-01-12 14:00'],
+    ['Jan 12 10 AM - noon', '2027-01-12 10:00', '2027-01-12 12:00'],
+    ['Jan 12 9 PM - midnight', '2027-01-12 21:00', '2027-01-13 00:00'],
+    ['1/12/2027 11 AM - Noon', '2027-01-12 11:00', '2027-01-12 12:00'],
+    ['Jan 12 afternoon', '2027-01-12 00:00', '2027-01-12 01:00'], // "afternoon" is no time
+  ];
+  for (const [raw, start, end] of cases) {
+    const p = parseEventDate(raw, DEC_17);
+    assert.equal(at(p.start), start, `${raw} start`);
+    assert.equal(at(p.end), end, `${raw} end`);
+  }
+});
+
+test('parseEventDate: a dash date\'s year is not a time zone', () => {
+  // "-2026" looked like a UTC offset, so this was midnight UTC: 7 PM Nov 30 at UMBC.
+  const p = parseEventDate('12-01-2026', DEC_17);
+  assert.equal(at(p.start), '2026-12-01 00:00');
+  assert.equal(p.timed, false);
+  assert.equal(at(parseEventDate('2026-12-18T18:00:00.000-05:00', DEC_17).start), '2026-12-18 18:00');
+});
+
 test('parseEventDate: weekly, ongoing and empty dates', () => {
     const weekly = parseEventDate('Every Monday and Sunday 5 PM', DEC_17);
   assert.equal(weekly.kind, 'recurring');
