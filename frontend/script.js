@@ -118,6 +118,19 @@
     return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : weekday(d);
   };
 
+  // A run of days ("Jan 5 - 9") comes with multi_day and an end at midnight
+  // after its last day. lastDay is that last day (the start's day otherwise).
+  const lastDay = (e) => (e.multi_day && e.end ? startOfDay(new Date(e.end.getTime() - 1)) : startOfDay(e.start));
+  // Whether event e (with a start) happens on the day of d.
+  const coversDay = (e, d) => {
+    const day = startOfDay(d).getTime();
+    return startOfDay(e.start).getTime() <= day && day <= lastDay(e).getTime();
+  };
+  // "Happening now" and "Serving now" need a real clock time: a day with no
+  // time (shown as "All day") or a run of days has no hour to count down to.
+  const isLiveNow = (e, now = new Date()) => Boolean(e.start && e.end && e.timed && !e.multi_day
+    && e.start <= now && now < e.end);
+
   const dur = (mins) => {
     if (mins < 60) return `${mins} min`;
     const h = Math.floor(mins / 60);
@@ -375,12 +388,14 @@
       if (activeDateFilter === 'upcoming') {
         if (!isUpcoming(e, now)) return false;
       } else if (e.start) {
-        const nDays = dayDiff(e.start, now);
-        if (activeDateFilter === 'today' && nDays !== 0) return false;
-        if (activeDateFilter === 'tomorrow' && nDays !== 1) return false;
-        if (activeDateFilter === 'week' && (nDays < 0 || nDays > 7)) return false;
-        if (DATE_REGEX.test(activeDateFilter) && localIsoDate(e.start) !== activeDateFilter) {
-          return false;
+        // A run of days counts on each of its days, not only the first.
+        const today = startOfDay(now);
+        if (activeDateFilter === 'today' && !coversDay(e, today)) return false;
+        if (activeDateFilter === 'tomorrow' && !coversDay(e, new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1))) return false;
+        if (activeDateFilter === 'week' && (dayDiff(lastDay(e), now) < 0 || dayDiff(e.start, now) > 7)) return false;
+        if (DATE_REGEX.test(activeDateFilter)) {
+          const [y, m, d] = activeDateFilter.split('-').map(Number);
+          if (!coversDay(e, new Date(y, m - 1, d))) return false;
         }
       } else if (e.weekdays && e.weekdays.length) {
         // Weekly events ("Every Thursday") have no date: show them only on their weekday.
@@ -433,9 +448,14 @@
     return out.join('\r\n ');
   }
 
-  // A deadline the source gave without a time ("12/15/2026") is an all-day event,
-  // not a made-up 9 to 10 AM slot.
-  const isAllDay = (ev) => Boolean(ev.start) && !ev.timed && ev.category === 'important_date';
+  // An event the source gave without a time ("12/15/2026", "Jan 26") is an
+  // all-day event, not a made-up 9 to 10 AM or midnight to 1 AM slot. A run of
+  // days with no time covers each of its days.
+  const isAllDay = (ev) => Boolean(ev.start) && !ev.timed;
+  const dayAfterLast = (ev) => {
+    const d = lastDay(ev);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+  };
 
   function icsEventLines(ev, stamp) {
     const start = ev.start || stamp;
@@ -444,8 +464,7 @@
     const desc = (ev.description || '').slice(0, 600) + (link ? `\n\nOriginal link: ${link}` : '');
     const lines = ['BEGIN:VEVENT', `UID:${ev.id}@foodradar.umbc`, `DTSTAMP:${icsUtc(stamp)}`];
     if (isAllDay(ev)) {
-      const next = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
-      lines.push(`DTSTART;VALUE=DATE:${icsDay(start)}`, `DTEND;VALUE=DATE:${icsDay(next)}`);
+      lines.push(`DTSTART;VALUE=DATE:${icsDay(start)}`, `DTEND;VALUE=DATE:${icsDay(dayAfterLast(ev))}`);
     } else {
       lines.push(`DTSTART:${icsUtc(start)}`, `DTEND:${icsUtc(end > start ? end : new Date(start.getTime() + HOUR))}`);
     }
@@ -486,7 +505,9 @@
     const start = ev.start || new Date();
     const end = ev.end || new Date(start.getTime() + HOUR);
     const fmt = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '').slice(0, 15) + 'Z';
-    return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${fmt(start)}/${fmt(end)}&details=${desc}&location=${loc}`;
+    // Google reads YYYYMMDD/YYYYMMDD (end not included) as an all-day event.
+    const dates = isAllDay(ev) ? `${icsDay(start)}/${icsDay(dayAfterLast(ev))}` : `${fmt(start)}/${fmt(end)}`;
+    return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${dates}&details=${desc}&location=${loc}`;
   }
 
   // --- Rendering Functions ---
@@ -522,8 +543,9 @@
     const now = new Date();
     const foodOneTime = eventsList.filter((e) => e.category === 'food_event' && e.kind === 'one_time' && e.start);
 
-    const live = foodOneTime.filter((e) => e.start <= now && e.end && now < e.end);
-    const soon = foodOneTime.filter((e) => e.start > now && (e.start - now) <= 90 * MIN).sort((a, b) => a.start - b.start);
+    const live = foodOneTime.filter((e) => isLiveNow(e, now));
+    // "Starting soon" needs a real time too (a day-only event "starts" at midnight).
+    const soon = foodOneTime.filter((e) => e.timed && e.start > now && (e.start - now) <= 90 * MIN).sort((a, b) => a.start - b.start);
     const upcoming = foodOneTime.filter((e) => e.start > now && !soon.includes(e)).sort((a, b) => a.start - b.start);
 
     const cards = [...live, ...soon, ...upcoming].slice(0, 3);
@@ -548,7 +570,7 @@
           </div>
           <div class="now-cards">
             ${cards.map((e) => {
-              const isEventLive = e.start <= now && e.end && now < e.end;
+              const isEventLive = isLiveNow(e, now);
               if (isEventLive) {
                 const minsLeft = Math.max(0, Math.round((e.end - now) / MIN));
                 const totalDur = Math.max(1, (e.end - e.start));
@@ -737,10 +759,16 @@
     let timeText = 'TBA';
     let endText = '';
 
-    if (e.start) {
+    if (e.start && !e.timed) {
+      // The source gave a day but no time.
+      timeText = `<span style="font-size:var(--fs-12);font-weight:600;">All day</span>`;
+      if (e.multi_day) endText = `<small>until ${esc(shortDate(lastDay(e)))}</small>`;
+    } else if (e.start) {
       const t = hm(e.start);
       timeText = `${t.t} <span style="font-size:.7em;font-weight:650">${t.ap}</span>`;
-      if (e.end) {
+      if (e.multi_day) {
+        endText = `<small>until ${esc(shortDate(lastDay(e)))}</small>`;
+      } else if (e.end) {
         const et = hm(e.end);
         endText = `<small>to ${et.ap === t.ap ? et.t : timeStr(e.end)}</small>`;
       }
@@ -751,9 +779,9 @@
     // Status Tags
     const now = new Date();
     const tags = [];
-    if (e.start && e.end && e.start <= now && now < e.end) {
+    if (isLiveNow(e, now)) {
       tags.push(`<span class="tag live"><span class="dot"></span>Happening now</span>`);
-    } else if (e.start && e.start > now && (e.start - now) <= 90 * MIN) {
+    } else if (e.start && e.timed && e.start > now && (e.start - now) <= 90 * MIN) {
       const m = Math.round((e.start - now) / MIN);
       tags.push(`<span class="tag soon">Starts in ${m} min</span>`);
     }
@@ -799,8 +827,21 @@
     const now = new Date();
     const groups = new Map();
 
+    // A run of days that began earlier goes under the day being looked at
+    // (today, tomorrow or the picked date), not under its first day.
+    let viewDay = startOfDay(now);
+    if (activeDateFilter === 'tomorrow') viewDay = new Date(viewDay.getFullYear(), viewDay.getMonth(), viewDay.getDate() + 1);
+    else if (DATE_REGEX.test(activeDateFilter)) {
+      const [y, m, d] = activeDateFilter.split('-').map(Number);
+      viewDay = new Date(y, m - 1, d);
+    }
+    const groupDay = (e) => {
+      const first = startOfDay(e.start);
+      return e.multi_day && first < viewDay && viewDay <= lastDay(e) ? viewDay.getTime() : first.getTime();
+    };
+
     eventsList.forEach((e) => {
-      const groupKey = e.start ? startOfDay(e.start).getTime() : 0;
+      const groupKey = e.start ? groupDay(e) : 0;
       if (!groups.has(groupKey)) groups.set(groupKey, []);
       groups.get(groupKey).push(e);
     });
@@ -852,9 +893,11 @@
 
     const renderRowDl = (d) => {
       const n = d.start ? dayDiff(d.start, now) : 0;
+      // A run of days that has begun and not ended (like a break) is going on now.
+      const going = d.start && d.multi_day && n < 0 && coversDay(d, now);
       const cls = n <= 3 ? 'urgent' : n <= 7 ? 'soon' : 'later';
-      const big = n === 0 ? 'Today' : n < 0 ? 'Past' : n;
-      const small = n === 0 ? '' : n === 1 ? 'day' : 'days';
+      const big = going ? 'Now' : n === 0 ? 'Today' : n < 0 ? 'Past' : n;
+      const small = going || n <= 0 ? '' : n === 1 ? 'day' : 'days';
       const isSaved = savedEventIds.has(d.id);
 
       return `
@@ -863,7 +906,7 @@
           <div>
             <h3>${esc(d.title)}</h3>
             <div class="meta">
-              <span>${d.start ? longDate(d.start) : 'TBA'}</span>
+              <span>${d.start ? longDate(d.start) : 'TBA'}${d.start && d.multi_day ? ` to ${longDate(lastDay(d))}` : ''}</span>
               <span>${esc(d.source)}</span>
             </div>
           </div>
@@ -961,8 +1004,17 @@
     const totalDays = new Date(yr, mo + 1, 0).getDate();
     const prevDays = new Date(yr, mo, 0).getDate();
 
-    const foodDays = new Set(allEvents.filter((e) => e.category === 'food_event' && e.start).map((e) => e.start.toDateString()));
-    const dlDays = new Set(allEvents.filter((e) => e.category === 'important_date' && e.start).map((e) => e.start.toDateString()));
+    // Every day of a run of days gets its dot (up to two months of it).
+    const daysOf = (e) => {
+      const out = [];
+      const last = lastDay(e).getTime();
+      for (let d = startOfDay(e.start); d.getTime() <= last && out.length < 62; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
+        out.push(d.toDateString());
+      }
+      return out;
+    };
+    const foodDays = new Set(allEvents.filter((e) => e.category === 'food_event' && e.start).flatMap(daysOf));
+    const dlDays = new Set(allEvents.filter((e) => e.category === 'important_date' && e.start).flatMap(daysOf));
 
     let cells = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((w) => `<div class="wd">${w}</div>`).join('');
 
@@ -1069,22 +1121,38 @@
     `;
   }
 
+  // "Due in 3 days (Fri, Dec 18)", "Due tomorrow", "Due today", "Going on now,
+  // until Wed, Dec 30" for a run of days that has begun, or "Was due Tue, Dec 15".
+  function deadlineCountdown(ev, now = new Date()) {
+    const n = dayDiff(ev.start, now);
+    if (ev.multi_day && n < 0 && coversDay(ev, now)) return `Going on now, until ${shortDate(lastDay(ev))}`;
+    if (n < 0) return `Was due ${shortDate(ev.start)}`;
+    if (n === 0) return 'Due today';
+    if (n === 1) return `Due tomorrow (${shortDate(ev.start)})`;
+    return `Due in ${n} days (${shortDate(ev.start)})`;
+  }
+
   function renderDrawer(ev) {
     if (!ev) return '';
     const now = new Date();
     const isDeadline = ev.category === 'important_date';
     const isFood = ev.category === 'food_event';
-    const isLive = ev.start && ev.end && ev.start <= now && now < ev.end;
+    const isLive = isLiveNow(ev, now);
     const isSaved = savedEventIds.has(ev.id);
     const originalLink = safeHttpUrl(ev.link);
 
     let whenText = 'Date announced on original listing';
     if (isDeadline) {
-      whenText = ev.start ? longDate(ev.start) : 'TBA';
+      whenText = ev.start ? `${longDate(ev.start)}${ev.multi_day ? ` to ${longDate(lastDay(ev))}` : ''}` : 'TBA';
+    } else if (ev.start && ev.multi_day) {
+      const last = lastDay(ev);
+      const times = ev.timed ? `<br>Starts ${timeStr(ev.start)}, ends ${timeStr(ev.end)}` : '<br>All day';
+      whenText = `${longDate(ev.start)} to ${longDate(last)}${times}`;
     } else if (ev.start) {
       const dn = dayName(ev.start);
       const isRel = dn === 'Today' || dn === 'Tomorrow' || dn === 'Yesterday';
-      whenText = `${isRel ? `${dn}, ` : ''}${longDate(ev.start)}<br>${timeStr(ev.start)}${ev.end ? ` to ${timeStr(ev.end)}` : ''}`;
+      const times = ev.timed ? `${timeStr(ev.start)}${ev.end ? ` to ${timeStr(ev.end)}` : ''}` : 'All day';
+      whenText = `${isRel ? `${dn}, ` : ''}${longDate(ev.start)}<br>${times}`;
     } else if (ev.recurrence_text) {
       whenText = esc(ev.recurrence_text);
     }
@@ -1129,7 +1197,7 @@
 
           ${isDeadline && ev.start ? `
             <div class="live-strip" style="background:var(--urgent-wash);color:var(--urgent)">
-              ${icon('alarm', 'icon-sm')}Due in ${dayDiff(ev.start)} days (${shortDate(ev.start)})
+              ${icon('alarm', 'icon-sm')}${deadlineCountdown(ev, now)}
             </div>
           ` : ''}
 
@@ -1562,7 +1630,7 @@
     window.__FOOD_RADAR_TEST__.exports = {
       localIsoDate, safeHttpUrl, isSafeId, isLegacyLinkId,
       icsText, icsFold, buildIcs, fromWire, eventsFromWire,
-      isUpcoming, savedBadgeCount,
+      isUpcoming, savedBadgeCount, getGoogleCalendarUrl, isLiveNow, coversDay, deadlineCountdown,
       saveOfflineCopy, readOfflineCopy, offlineLabel,
     };
   }

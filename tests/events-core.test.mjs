@@ -98,6 +98,55 @@ test('parseEventDate: a dash date\'s year is not a time zone', () => {
   assert.equal(at(parseEventDate('2026-12-18T18:00:00.000-05:00', DEC_17).start), '2026-12-18 18:00');
 });
 
+test('parseEventDate: a run of days lasts until its last day ends', () => {
+  const cases = [
+    // [text, start, end, timed]
+    ['Jan 5 - 9, 2027', '2027-01-05 00:00', '2027-01-10 00:00', false],
+    ['Jan 5 - Jan 9, 2027', '2027-01-05 00:00', '2027-01-10 00:00', false],
+    ['Jan 5 - 9', '2027-01-05 00:00', '2027-01-10 00:00', false], // no year: the nearest one
+    ['Mon, Jan 5 to Fri, Jan 9', '2027-01-05 00:00', '2027-01-10 00:00', false],
+    ['Dec 30, 2026 \u2013 Jan 2, 2027', '2026-12-30 00:00', '2027-01-03 00:00', false],
+    ['Dec 30 - Jan 2', '2026-12-30 00:00', '2027-01-03 00:00', false], // into next year
+    ['Jan 31 - Feb 2, 2027', '2027-01-31 00:00', '2027-02-03 00:00', false],
+    ['Jan 5, 10 AM - Jan 9, 4 PM', '2027-01-05 10:00', '2027-01-09 16:00', true],
+    ['Jan 5 - 9, 6 - 8 PM', '2027-01-05 18:00', '2027-01-09 20:00', true],
+    ['1/12/2027 \u2013 1/15/2027', '2027-01-12 09:00', '2027-01-16 00:00', false], // the Registrar's ranges
+    ['12/30/2026 - 1/2/2027', '2026-12-30 09:00', '2027-01-03 00:00', false],
+  ];
+  for (const [raw, start, end, timed] of cases) {
+    const p = parseEventDate(raw, DEC_17);
+    assert.equal(at(p.start), start, `${raw} start`);
+    assert.equal(at(p.end), end, `${raw} end`);
+    assert.equal(p.timed, timed, `${raw} timed`);
+    assert.equal(p.multi_day, true, `${raw} multi_day`);
+    assert.equal(p.kind, 'one_time', `${raw} kind`);
+  }
+  // Not runs of days: a time after the dash, the same day twice, an overnight
+  // event, and a "range" longer than a year.
+  for (const [raw, start, end] of [
+    ['Dec 12 - 8 PM', '2026-12-12 20:00', '2026-12-12 21:00'],
+    ['Jan 5 - 9 PM', '2027-01-05 21:00', '2027-01-05 22:00'],
+    ['Jan 12 - 12', '2027-01-12 00:00', '2027-01-12 01:00'],
+    ['Dec 12, 2026 9:00 PM - Dec 13, 2026 1:00 AM', '2026-12-12 21:00', '2026-12-13 01:00'],
+    ['Aug 25, 2026 - May 20, 2028', '2026-08-25 00:00', '2026-08-25 01:00'],
+  ]) {
+    const p = parseEventDate(raw, DEC_17);
+    assert.equal(at(p.start), start, `${raw} start`);
+    assert.equal(at(p.end), end, `${raw} end`);
+    assert.ok(!p.multi_day, `${raw} is not multi_day`);
+  }
+});
+
+test('a run of days is sent with multi_day, single days without it', () => {
+  const [run, one] = processEvents([
+    { id: 'a', title: 'Art show', date: 'Jan 5 - 9, 2027' },
+    { id: 'b', title: 'Talk', date: 'Jan 5, 2027 6 PM' },
+  ], DEC_17);
+  assert.equal(run.multi_day, true);
+  assert.equal(run.end, '2027-01-10T05:00:00Z');
+  assert.equal('multi_day' in one, false);
+});
+
 test('parseEventDate: weekly, ongoing and empty dates', () => {
     const weekly = parseEventDate('Every Monday and Sunday 5 PM', DEC_17);
   assert.equal(weekly.kind, 'recurring');
