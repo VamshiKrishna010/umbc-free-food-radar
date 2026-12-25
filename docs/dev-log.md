@@ -360,6 +360,32 @@ Today the API (`api/events.js`) only reads the Supabase table and hands every ro
 - A small Node harness ran `sw.js` with a fake cache: after one online visit, an offline visit gets the main page, and event.html doesn't replace it.
 - **Not tried:** a real phone or browser going offline, and the live site (its host is blocked from the cloud box).
 
+## 2026-12-25
+
+### Fixed: events over several days dropped off after their first day (new bug 32)
+- **Bug:** the API read only the first day of a range ("Jan 5 - 9, 2027", "Dec 30 - Jan 2", "1/12/2027 - 1/15/2027") and ended the event an hour later. So an exhibit or the Registrar's break was gone from the site from its second day, and never showed under Today, Tomorrow or a picked date after day one. The iCal reader (`backend/scrapers/ical.py`, used by UMBC Events, the Library and the Grad School) also wrote only the first day, and dropped events that began before yesterday even when they were still on.
+- **API** (`api/_lib/events-core.js`): `parseEventDate` reads the last day (same month, another month, into next year, with weekdays, with a start time before the dash, or daily times after it) and ends the event at midnight after it, or at its end time. Ranges over a year, the same day twice, and a time after the dash ("Dec 12 - 8 PM") are not ranges. Events lasting over 24 hours are sent with `multi_day: true`; an overnight event ("9 PM - 1 AM") is not one.
+- **Page** (`frontend/script.js`): Today, Tomorrow, This week and a picked date match any day of the run; the event is grouped under the day being looked at; every day gets its dot in the mini calendar; rows say "until Mon, Dec 28"; the drawer gives both days; a break that has begun reads "Now" in Deadlines and "Going on now, until ..." in its drawer. .ics and Google Calendar get the whole run.
+- **Scraper:** `date_text` writes "Jan 5, 2027 - Jan 9, 2027" (all day) and "Jan 5, 2027 10:00 AM - Jan 9, 2027 4:00 PM"; overnight events keep their end ("... 9:00 PM - Dec 13, 2026 1:00 AM"). `parse_ical` keeps an event while it hasn't ended. Event IDs use the first day, so they don't change.
+
+### Fixed: day-only events showed made-up times (new bug 33)
+- **Bug:** when a source gave a day but no time, the row and drawer said "12:00 AM to 1:00 AM" (or 9 to 10 AM for slash dates), the event was "Happening now" or "Serving now" from midnight to 1 AM, and calendars got a 12 to 1 AM slot (only deadlines were all-day).
+- **Fix:** rows and the drawer say "All day", there's no live or "starts in" tag without a real time, and .ics and Google Calendar get all-day entries.
+
+### Fixed: "Noon" and "midnight" weren't read (new bug 34)
+- "Noon - 1 PM" started at 1 PM and "Jan 12 noon" had no time. `readTimes` reads noon as 12 PM and midnight as 12 AM ("9 PM - midnight" ends at midnight the next day).
+
+### Fixed: dates like "12-01-2026" were read 5 hours early (new bug 35)
+- The "-2026" at the end looked like a time zone offset, so the date was midnight UTC, 7 PM the evening before at UMBC. An offset now has to follow a clock time.
+
+### Small: deadline wording
+- The drawer said "Due in -3 days" for a passed deadline and "Due in 1 days". It says "Due today", "Due tomorrow (...)", "Due in N days (...)" or "Was due ...". The Deadlines list no longer shows "Past days".
+
+### How I checked
+- New tests: noon and midnight, the dash date, 11 ranges and 5 non-ranges, `multi_day` on the wire, all-day and multi-day .ics and Google links, live tags, `coversDay`, deadline wording (JS); multi-day, overnight and still-on iCal events (Python). The new API date tests fail on the old code. `npm test`: 41 web tests and 80 scraper tests pass; the server tests also pass with the clock in India and Los Angeles.
+- jsdom (in /tmp, not the repo) with index.html + script.js on Dec 25 at 12:30 PM: before, a Dec 23 to 28 art show was missing from Upcoming, Today and Dec 27, a day-only cookie table read "12:00 AM to 1:00", a Dec 22 to 30 break was missing from Deadlines, and "Noon - 1 PM" read 1 to 2 PM. After, the art show is under Today and Dec 27 (not Dec 29), the cookie table says "All day" (not serving), the break shows "Now", and the talk is 12 to 1 PM.
+- **Not tried:** the live site or a real phone (the site is blocked from the cloud box), and which sources actually send ranges today. The Registrar's list pages write "1/12/2027 – 1/15/2027"; UMBC Events and the Library's calendars will once the scraper runs.
+
 ## Backlog (ranked, Dec 11 2026 review)
 
 Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first, then features, each roughly in the order I'd do them. Size: tiny (minutes), small (one run), medium (a run or two), large (several runs).
@@ -412,6 +438,13 @@ Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first
 30. **Done Dec 24.** ~~A full browser storage makes the site show its old saved list.~~ The save to localStorage threw inside the fetch's `try`, so a good answer was treated as a failure.
 
 31. **Done Dec 24.** ~~The site doesn't open offline.~~ The service worker's offline fallback was the cached "/", which was never stored.
+
+32. **Done Dec 25.** ~~Events over several days drop off after their first day.~~
+33. **Done Dec 25.** ~~Day-only events show "12:00 AM to 1:00 AM" and "Happening now" at midnight.~~
+34. **Done Dec 25.** ~~"Noon" and "midnight" aren't read as times.~~
+35. **Done Dec 25.** ~~"12-01-2026" is read as UTC midnight.~~
+
+**Next up (Dec 25):** after the next scrape, check that UMBC Events and Library rows over several days now carry their last day. Still open: 29 (Patch, your call), 23 (Discord webhook, yours), 3 (Discord invite link), 25 and 21 (need the blocked pages), feature 5 (browser alerts).
 
 ### Features
 1. **Done Dec 12.** ~~Cache the event list at Vercel's edge.~~ `api/events.js` sends `no-store`, so every visit hits Supabase (several requests once the table passes 1,000 rows). The scraper runs about every half hour, so `s-maxage=60, stale-while-revalidate=300` would make loads faster and cut database calls a lot. Also eases bug 9. Small.
