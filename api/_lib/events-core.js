@@ -195,7 +195,11 @@ function to24h(h, m, ap) {
 // A range's first time may leave out AM/PM: "6 - 8 PM" is 6 to 8 PM and
 // "11 - 1 PM" is 11 AM to 1 PM. An end before the start ("9 PM - 1 AM") is on
 // the next day. Returns { start: [h, m], end: [h, m] | null, endNextDay }.
-export function readTimes(s) {
+export function readTimes(text) {
+  // "Noon" and "midnight" are clock times too: "Noon - 1 PM", "9 PM - midnight".
+  const s = String(text || '')
+    .replace(/\b(?:12(?::00)?\s*)?noon\b/gi, '12 PM')
+    .replace(/\b(?:12(?::00)?\s*)?midnight\b/gi, '12 AM');
   const range = s.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|\u2013|\u2014|to|until)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
   if (range) {
     const endAp = range[6].toLowerCase();
@@ -227,7 +231,9 @@ export function readTimes(s) {
 
 // Text like "2026-12-12 18:00" or "Dec 12, 2026 6 PM" gives no zone, so it is
 // UMBC's wall clock. Text ending in Z, +01:00 or a zone name is an exact moment.
-const HAS_ZONE = /(?:Z|[+-]\d{2}:?\d{2}|\bGMT|\bUTC|\b[ECMP][SD]T)\s*$/i;
+// The offset must follow a clock time, so the year in "12-01-2026" is not read
+// as a "-2026" offset (that made the date UTC midnight, the evening before at UMBC).
+const HAS_ZONE = /(?:\d:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[+-]\d{2}:?\d{2})|\bGMT|\bUTC|\b[ECMP][SD]T)\s*$/i;
 
 // Reads a source's date text. start and end are exact moments (Date) or null.
 // kind is one_time, recurring ("Every Tuesday", with weekdays 0-6) or ongoing.
