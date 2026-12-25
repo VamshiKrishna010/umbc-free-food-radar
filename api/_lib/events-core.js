@@ -235,6 +235,46 @@ export function readTimes(text) {
 // as a "-2026" offset (that made the date UTC midnight, the evening before at UMBC).
 const HAS_ZONE = /(?:\d:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[+-]\d{2}:?\d{2})|\bGMT|\bUTC|\b[ECMP][SD]T)\s*$/i;
 
+const MONTH_INDEX = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+
+// The end of a range of days, right after the first date: "Jan 5 - 9, 2027",
+// "Dec 30, 2026 - Jan 2, 2027", "Mon, Jan 5 to Fri, Jan 9", "1/12/2027 - 1/15/2027".
+// A clock time may stand before the dash ("Jan 5, 10 AM - Jan 9, 4 PM"); it is
+// kept in group 1. A bare number that is a time ("Dec 12 - 8 PM") is no end day.
+const RANGE_SEP = '(?:-|\\u2013|\\u2014|\\bto\\b|\\bthrough\\b|\\bthru\\b|\\buntil\\b)';
+const RANGE_LEAD = '^((?:[\\s,@]|\\bat\\b)*(?:(?:\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)|noon|midnight)[\\s,]*)?)'
+  + `${RANGE_SEP}\\s*(?:(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*\\.?,?\\s*)?`;
+const MONTH_END = new RegExp(`${RANGE_LEAD}(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?\\s+(\\d{1,2})\\b(?!\\s*(?::|am\\b|pm\\b))(?:,?\\s*(\\d{4}))?`, 'i');
+const DAY_END = new RegExp(`^\\s*${RANGE_SEP}\\s*(\\d{1,2})\\b(?!\\s*(?::|am\\b|pm\\b|a\\.m|p\\.m|\\/))(?:,?\\s*(\\d{4}))?`, 'i');
+const SLASH_END = new RegExp(`${RANGE_LEAD}(\\d{1,2})\\/(\\d{1,2})(?:\\/(\\d{2,4}))?`, 'i');
+// Longer than this, a "range" is more likely two unrelated dates.
+const MAX_RANGE_DAYS = 366;
+
+// start and end for an event that runs from day a to day b ({ y, mo, d }).
+// before is the text before the dash (it may hold the start time), after the
+// text after the last day (an end time, or daily times like "6 - 8 PM").
+// With no time the event covers every hour of each day, so it shows on each of
+// them and ends at midnight after day b. null when b is not after a.
+function multiDay(a, b, before, after, defaultHour) {
+  const span = (Date.UTC(b.y, b.mo, b.d) - Date.UTC(a.y, a.mo, a.d)) / DAY;
+  if (!(span >= 1 && span <= MAX_RANGE_DAYS) || b.mo > 11 || b.d < 1 || b.d > 31) return null;
+  const tBefore = readTimes(before);
+  const tAfter = readTimes(after);
+  const first = tBefore || tAfter;
+  const start = first
+    ? zonedDate(a.y, a.mo, a.d, first.start[0], first.start[1])
+    : zonedDate(a.y, a.mo, a.d, defaultHour, 0);
+  let endClock = null;
+  if (tBefore && tAfter) endClock = tAfter.end || tAfter.start;
+  else if (first) endClock = first.end;
+  const end = endClock
+    ? zonedDate(b.y, b.mo, b.d, endClock[0], endClock[1])
+    : zonedDate(b.y, b.mo, b.d + 1);
+  if (!(end > start)) return null;
+  // An overnight event ("9 PM - 1 AM" the next day) is not a run of days.
+  return { start, end, timed: Boolean(first), multi_day: end - start > DAY };
+}
+
 // Reads a source's date text. start and end are exact moments (Date) or null.
 // kind is one_time, recurring ("Every Tuesday", with weekdays 0-6) or ongoing.
 // timed is false when the source gave a day but no time (the start is a guess).
@@ -274,13 +314,25 @@ export function parseEventDate(rawDateStr, now = new Date()) {
     return { start, end: oneHourLater(start), kind, recurrence_text: null, timed: /\d:\d/.test(s) };
   }
 
-  // 2. Format: MM/DD/YYYY or MM/DD/YY
+  // 2. Format: MM/DD/YYYY or MM/DD/YY, maybe a range "1/12/2027 - 1/15/2027"
   const slashMatch = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
   if (slashMatch) {
     const yrRaw = parseInt(slashMatch[3], 10);
     const yr = yrRaw < 100 ? (yrRaw > 50 ? 1900 + yrRaw : 2000 + yrRaw) : yrRaw;
     const mo = parseInt(slashMatch[1], 10) - 1;
     const day = parseInt(slashMatch[2], 10);
+
+    const rest = s.slice(slashMatch.index + slashMatch[0].length);
+    const endSlash = rest.match(SLASH_END);
+    if (endSlash) {
+      const mo2 = parseInt(endSlash[2], 10) - 1;
+      const d2 = parseInt(endSlash[3], 10);
+      let y2 = endSlash[4] ? parseInt(endSlash[4], 10) : (mo2 < mo ? yr + 1 : yr);
+      if (y2 < 100) y2 += y2 > 50 ? 1900 : 2000;
+      const range = multiDay({ y: yr, mo, d: day }, { y: y2, mo: mo2, d: d2 },
+        s.slice(0, slashMatch.index) + endSlash[1], rest.slice(endSlash[0].length), 9);
+      if (range) return { ...range, kind, recurrence_text: null };
+    }
 
     // Times like "2:15 PM", "6 PM" or "6 - 8 PM", read with the date taken out.
     // With no time, the start is 9 AM.
@@ -292,21 +344,49 @@ export function parseEventDate(rawDateStr, now = new Date()) {
     return { start, end, kind, recurrence_text: null, timed: Boolean(times) };
   }
 
-  // 3. Format: Month Name Day, e.g. "Oct 12, 2026 12:00 PM - 1:30 PM"
-  const monthNames = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+  // 3. Format: Month Name Day, e.g. "Oct 12, 2026 12:00 PM - 1:30 PM", maybe a
+  // range "Jan 5 - 9, 2027" or "Dec 30, 2026 - Jan 2, 2027".
   const monthMatch = s.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:,?\s*(\d{4}))?/i);
   if (monthMatch) {
-    const mo = monthNames[monthMatch[1].toLowerCase().slice(0, 3)];
+    const mo = MONTH_INDEX[monthMatch[1].toLowerCase().slice(0, 3)];
     const day = parseInt(monthMatch[2], 10);
     const today = zoneParts(now.getTime());
-    let yr = monthMatch[3] ? parseInt(monthMatch[3], 10) : today.y;
-    // No year given (e.g. "Jan 20 6 PM"): pick the year that puts the date
-    // closest to today, so in December a January event lands next year
-    // instead of being treated as ~11 months in the past and hidden.
-    if (!monthMatch[3]) {
+    const rest = s.slice(monthMatch.index + monthMatch[0].length);
+    const endMonth = rest.match(MONTH_END);
+    const endDay = endMonth ? null : rest.match(DAY_END);
+    let mo2 = null;
+    let d2 = null;
+    let y2 = null;
+    if (endMonth) {
+      mo2 = MONTH_INDEX[endMonth[2].toLowerCase().slice(0, 3)];
+      d2 = parseInt(endMonth[3], 10);
+      y2 = endMonth[4] ? parseInt(endMonth[4], 10) : null;
+    } else if (endDay) {
+      mo2 = mo;
+      d2 = parseInt(endDay[1], 10);
+      y2 = endDay[2] ? parseInt(endDay[2], 10) : null;
+    }
+    // The end comes on or after the start, so an end in an earlier month is next year.
+    const wraps = mo2 !== null && (mo2 < mo || (mo2 === mo && d2 < day));
+
+    let yr = monthMatch[3] ? parseInt(monthMatch[3], 10) : null;
+    if (yr === null && y2 !== null) yr = wraps ? y2 - 1 : y2;
+    if (yr === null) {
+      // No year given (e.g. "Jan 20 6 PM"): pick the year that puts the date
+      // closest to today, so in December a January event lands next year
+      // instead of being treated as ~11 months in the past and hidden.
+      yr = today.y;
       const diff = Date.UTC(yr, mo, day) - Date.UTC(today.y, today.mo, today.d);
       if (diff < -183 * DAY) yr += 1;
       else if (diff > 183 * DAY) yr -= 1;
+    }
+
+    if (mo2 !== null) {
+      if (y2 === null) y2 = wraps ? yr + 1 : yr;
+      const endMatch = endMonth || endDay;
+      const range = multiDay({ y: yr, mo, d: day }, { y: y2, mo: mo2, d: d2 },
+        s.slice(0, monthMatch.index) + (endMonth ? endMonth[1] : ''), rest.slice(endMatch[0].length), 0);
+      if (range) return { ...range, kind, recurrence_text: null };
     }
 
     // Read times with the date taken out, so the day ("Dec 12 - 8 PM") is never
@@ -398,6 +478,8 @@ export function normalizeEvent(item, now = new Date()) {
     // false when the source gave a day but no time (the 9 AM / midnight start is a guess)
     timed: Boolean(dateParsed.timed),
     weekdays: dateParsed.weekdays || null,
+    // true for a run of days ("Jan 5 - 9"): it shows on each day until it ends.
+    multi_day: Boolean(dateParsed.multi_day),
     event_type: item.event_type || (item.category === 'important_date' ? 'Deadline' : 'Campus Event'),
   };
 }
@@ -497,8 +579,8 @@ export function deduplicateEvents(events) {
 // food_keyword is the scraper's own tag, already folded into food_items.
 const DROP_WHEN_EMPTY = new Set(['recurrence_text', 'weekdays', 'alt_keys', 'food_items', 'description']);
 
-// timed and location_known are left out when false, for the same reason.
-const DROP_WHEN_FALSE = new Set(['timed', 'location_known']);
+// timed, location_known and multi_day are left out when false, for the same reason.
+const DROP_WHEN_FALSE = new Set(['timed', 'location_known', 'multi_day']);
 
 function toWire(ev) {
   const out = {};

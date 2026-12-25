@@ -717,6 +717,33 @@ class ICalRepeatTest(unittest.TestCase):
         events = self.I.parse_ical(text, "Graduate School", "https://gradschool.umbc.edu/", since=date(2027, 1, 1))
         self.assertTrue(all(e["description"] == "Location: The Commons, 329" for e in events[:3]))
 
+    def test_events_over_several_days_keep_their_last_day(self):
+        from datetime import date
+        text = self.ics(
+            # All day Jan 5 to 9 (iCal's end date is the day after the last).
+            ["UID:show@google.com", "SUMMARY:Winter art show", "DTSTART;VALUE=DATE:20270105",
+             "DTEND;VALUE=DATE:20270110", "URL:https://example.edu/show"],
+            ["UID:one@google.com", "SUMMARY:Open house", "DTSTART;VALUE=DATE:20270126",
+             "DTEND;VALUE=DATE:20270127", "URL:https://example.edu/open"],
+            ["UID:camp@google.com", "SUMMARY:Coding camp", "DTSTART;TZID=America/New_York:20270105T100000",
+             "DTEND;TZID=America/New_York:20270109T160000", "URL:https://example.edu/camp"],
+            ["UID:late@google.com", "SUMMARY:Midnight breakfast", "DTSTART;TZID=America/New_York:20261212T210000",
+             "DTEND;TZID=America/New_York:20261213T010000", "URL:https://example.edu/late"],
+        )
+        self.assertEqual(self.dates(text), [
+            "Jan 5, 2027 - Jan 9, 2027",
+            "Jan 26, 2027",
+            "Jan 5, 2027 10:00 AM - Jan 9, 2027 4:00 PM",
+            "Dec 12, 2026 9:00 PM - Dec 13, 2026 1:00 AM",
+        ])
+        # On Jan 7 the art show and the camp have begun but are still on, so they stay.
+        self.assertEqual(self.dates(text, since=date(2027, 1, 7)), [
+            "Jan 5, 2027 - Jan 9, 2027",
+            "Jan 26, 2027",
+            "Jan 5, 2027 10:00 AM - Jan 9, 2027 4:00 PM",
+        ])
+        self.assertEqual(self.dates(text, since=date(2027, 1, 11)), ["Jan 26, 2027"])
+
     def test_only_dates_in_the_range_and_own_links_kept_apart(self):
         from datetime import date
         text = self.ics(["UID:w@x", "SUMMARY:Writing Lunch", "DTSTART:20261001T160000Z", "RRULE:FREQ=WEEKLY",

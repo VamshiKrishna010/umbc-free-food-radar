@@ -226,3 +226,65 @@ test('a full browser storage does not hide the fresh list, and the offline copy 
   assert.equal(app.offlineLabel(savedAt, now), 'Offline, list from 3 h ago');
   assert.equal(app.offlineLabel(new Date('2026-12-14T18:00:00Z'), now), 'Offline, list from 3 days ago');
 });
+
+test('a day with no time is an all-day calendar entry, not midnight to 1 AM', () => {
+  const app = loadApp(DEC_17);
+  const [day, run, timedRun] = fromApi(app, [
+    { id: 'd', title: 'Open house', date: 'Jan 26, 2027' },
+    { id: 'r', title: 'Art show', date: 'Jan 5 - 9, 2027' },
+    { id: 't', title: 'Workshop', date: 'Jan 5, 10 AM - Jan 9, 4 PM' },
+  ]);
+  const stamp = new Date('2026-12-17T17:00:00Z');
+  const dayIcs = app.buildIcs([day], stamp);
+  assert.ok(dayIcs.includes('DTSTART;VALUE=DATE:20270126'));
+  assert.ok(dayIcs.includes('DTEND;VALUE=DATE:20270127'));
+  assert.ok(!dayIcs.includes('DTSTART:'), 'no clock time');
+  // A run of days covers every one of its days (the end day is not included).
+  const runIcs = app.buildIcs([run], stamp);
+  assert.ok(runIcs.includes('DTSTART;VALUE=DATE:20270105'));
+  assert.ok(runIcs.includes('DTEND;VALUE=DATE:20270110'));
+  const timedIcs = app.buildIcs([timedRun], stamp);
+  assert.ok(timedIcs.includes('DTSTART:20270105T150000Z'));
+  assert.ok(timedIcs.includes('DTEND:20270109T210000Z'));
+  // Google Calendar takes the same all-day form.
+  assert.ok(app.getGoogleCalendarUrl(day).includes('&dates=20270126/20270127&'));
+  assert.ok(app.getGoogleCalendarUrl(run).includes('&dates=20270105/20270110&'));
+  assert.ok(app.getGoogleCalendarUrl(timedRun).includes('&dates=20270105T150000Z/20270109T210000Z&'));
+});
+
+test('"Happening now" needs a real time, and a run of days counts on each day', () => {
+  const app = loadApp('2027-01-07T00:30:00-05:00');
+  const [dayOnly, run, timed] = app.eventsFromWire(JSON.parse(JSON.stringify(processEvents([
+    { id: 'd', title: 'Open house', date: 'Jan 7, 2027' },
+    { id: 'r', title: 'Art show', date: 'Jan 5 - 9, 2027' },
+    { id: 't', title: 'Late snack', date: 'Jan 6, 2027 11 PM - 1 AM' },
+  ], new Date('2027-01-07T00:30:00-05:00')))));
+  const now = new Date('2027-01-07T00:30:00-05:00');
+  // Before, the day-only event was "happening now" from midnight to 1 AM.
+  assert.equal(app.isLiveNow(dayOnly, now), false);
+  assert.equal(app.isLiveNow(run, now), false);
+  assert.equal(app.isLiveNow(timed, now), true);
+  // The art show runs Jan 5 to 9: it is on Jan 7 and Jan 9, not Jan 4 or 10.
+  for (const [day, on] of [[4, false], [5, true], [7, true], [9, true], [10, false]]) {
+    assert.equal(app.coversDay(run, new Date(2027, 0, day, 12)), on, `Jan ${day}`);
+  }
+  assert.equal(app.isUpcoming(run, new Date(2027, 0, 9, 23)), true);
+  assert.equal(app.isUpcoming(run, new Date(2027, 0, 10, 1)), false);
+});
+
+test('a deadline says when it is due in words, and a break that has begun is going on', () => {
+  const app = loadApp(DEC_17);
+  const [brk, today, tomorrow, later, past] = fromApi(app, [
+    { id: 'b', category: 'important_date', title: 'Winter break', date: '12/15/2026 \u2013 12/30/2026' },
+    { id: 't', category: 'important_date', title: 'Grades due', date: '12/17/2026' },
+    { id: 'm', category: 'important_date', title: 'Bill due', date: '12/18/2026' },
+    { id: 'l', category: 'important_date', title: 'Drop date', date: '12/21/2026' },
+    { id: 'p', category: 'important_date', title: 'Old', date: '12/15/2026' },
+  ]);
+  const now = new Date(DEC_17);
+  assert.equal(app.deadlineCountdown(brk, now), 'Going on now, until Wed, Dec 30');
+  assert.equal(app.deadlineCountdown(today, now), 'Due today');
+  assert.equal(app.deadlineCountdown(tomorrow, now), 'Due tomorrow (Fri, Dec 18)');
+  assert.equal(app.deadlineCountdown(later, now), 'Due in 4 days (Mon, Dec 21)');
+  assert.equal(app.deadlineCountdown(past, now), 'Was due Tue, Dec 15');
+});

@@ -54,14 +54,31 @@ def _clock(dt: datetime) -> str:
     return dt.strftime("%I:%M %p").lstrip("0")
 
 
+def _day(dt: datetime) -> str:
+    return f"{dt.strftime('%b')} {dt.day}, {dt.year}"
+
+
 def date_text(start: datetime, end: Optional[datetime], all_day: bool) -> str:
-    """"Jan 6, 2027 2:00 PM - 3:30 PM", or "Jan 26, 2027" for an all-day event."""
-    day = f"{start.strftime('%b')} {start.day}, {start.year}"
+    """"Jan 6, 2027 2:00 PM - 3:30 PM", or "Jan 26, 2027" for an all-day event.
+
+    An event over several days keeps its last day, so the site lists it on each
+    of them: "Jan 5, 2027 - Jan 9, 2027" (all day; iCal's end date is the day
+    after the last), or "Jan 5, 2027 10:00 AM - Jan 9, 2027 4:00 PM". An event
+    that runs past midnight names the next day too ("... 9:00 PM - Dec 13, 2026
+    1:00 AM"). Before, only the first day was kept, and the event dropped off
+    the site after an hour.
+    """
+    day = _day(start)
     if all_day:
+        if end and (end.date() - start.date()).days > 1:
+            return f"{day} - {_day(end - timedelta(days=1))}"
         return day
     text = f"{day} {_clock(start)}"
-    if end and end.date() == start.date() and end > start:
-        text += f" - {_clock(end)}"
+    if end and end > start:
+        if end.date() == start.date():
+            text += f" - {_clock(end)}"
+        else:
+            text += f" - {_day(end)} {_clock(end)}"
     return text
 
 
@@ -285,8 +302,8 @@ def parse_ical(text: str, source: str, default_link: str = "",
     """Events from an iCalendar file.
 
     An event with no http(s) URL gets default_link (or is skipped without one).
-    since/until keep only events starting in that range (Google's export holds
-    every past event). Cancelled events are left out. A repeating event (RRULE)
+    since/until keep only events still on at `since` (ending on or after it)
+    and starting by `until` (Google's export holds every past event). Cancelled events are left out. A repeating event (RRULE)
     is listed once for each of its dates in the range (up to REPEAT_DAYS ahead
     of `since`, or of its first date, when no `until` is given), leaving out its
     EXDATEs and the dates that a separate event moved or called off
@@ -340,14 +357,16 @@ def parse_ical(text: str, source: str, default_link: str = "",
             if starts is None:
                 starts = [first]
         for start in starts:
-            if (since and start.date() < since) or (until and start.date() > until):
+            end = start + (first_end - first) if first_end else None
+            # An event over several days that began before `since` but hasn't
+            # ended (an exhibit) is still on, so its end decides.
+            if (since and (end or start).date() < since) or (until and start.date() > until):
                 continue
             # A repeating event's dates share its link, so the start tells them apart.
             key = (link, start) if link == default_link or len(starts) > 1 else link
             if key in seen:
                 continue
             seen.add(key)
-            end = start + (first_end - first) if first_end else None
             events.append(_event(props, title, link, source, start, end, all_day))
     return events
 
