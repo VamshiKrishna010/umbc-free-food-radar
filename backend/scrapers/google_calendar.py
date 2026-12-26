@@ -9,6 +9,8 @@ from scrapers import ical
 
 # An embed (".../calendar/embed?src=ID") or a subscribe link (".../calendar/u/0?cid=ID", ".../render?cid=ID").
 GOOGLE_EMBED = re.compile(r"^https://calendar\.google\.com/calendar/[^?#]*\?")
+# Any link to the Google Calendar host, for the log's embed count.
+GOOGLE_CALENDAR_LINK = re.compile(r"^(?:https?:)?//calendar\.google\.com(?:[/?#]|$)", re.IGNORECASE)
 # Shared calendars end in group., imported feeds in import. and room calendars
 # in resource.calendar.google.com (the Library embeds all three kinds).
 CALENDAR_ID = re.compile(r"^[A-Za-z0-9._%+-]+@(?:(?:group|import|resource)\.calendar\.google\.com|gmail\.com|umbc\.edu)$")
@@ -58,7 +60,7 @@ class GoogleCalendarMixin:
         unread: List[str] = []
         ids = self.calendar_ids(soup, unread)
         embeds = sum(1 for t in soup.find_all(["iframe", "a", "div"])
-                     if "calendar.google.com" in (t.get("src") or t.get("href") or t.get("data-src") or ""))
+                     if GOOGLE_CALENDAR_LINK.match((t.get("src") or t.get("href") or t.get("data-src") or "").strip()))
         total = repeating = 0
         newest = None
         for cal in ids:
