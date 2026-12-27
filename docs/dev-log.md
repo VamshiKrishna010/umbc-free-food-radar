@@ -386,6 +386,32 @@ Today the API (`api/events.js`) only reads the Supabase table and hands every ro
 - jsdom (in /tmp, not the repo) with index.html + script.js on Dec 25 at 12:30 PM: before, a Dec 23 to 28 art show was missing from Upcoming, Today and Dec 27, a day-only cookie table read "12:00 AM to 1:00", a Dec 22 to 30 break was missing from Deadlines, and "Noon - 1 PM" read 1 to 2 PM. After, the art show is under Today and Dec 27 (not Dec 29), the cookie table says "All day" (not serving), the break shows "Now", and the talk is 12 to 1 PM.
 - **Not tried:** the live site or a real phone (the site is blocked from the cloud box), and which sources actually send ranges today. The Registrar's list pages write "1/12/2027 – 1/15/2027"; UMBC Events and the Library's calendars will once the scraper runs.
 
+## 2026-12-27
+
+### Fixed: Eventbrite's "Tickets" button was saved as a second event (new bug 36)
+- **Found by:** reading the live `/api/events`. 6 Eventbrite rows were titled "Tickets" with no place, each next to the real event (same link, same time), for example "It's all About the Children: Kwanzaa Celebration".
+- **Bug:** a card links to its event from the title and from a "Tickets" button, with different tracking queries. `parse` compared the raw links, so the button was read as its own event.
+- **Scraper** (`eventbrite_scraper.py`): links are compared without the query; button text ("Tickets", "Get tickets", "Register", "Details"...) never becomes a title (the card's heading is used, and a button with no heading is skipped without blocking the title link). `main.py` rejects those words as titles.
+- **API** (`api/_lib/events-core.js`): `repairTitle` gives a saved "Tickets" row the name from its link, and Eventbrite rows with the same event number merge, keeping the real title.
+
+### Fixed: myUMBC events saved as "4 PM" (new bug 37)
+- **Found by:** the live list had 12 myUMBC rows titled "4 PM", "10 AM", "2:30 PM"... from before the Dec 23 fix, most for January events (Gradescope talk, Visa Training, PeopleSoft class). myUMBC's list doesn't show them any more, so no scrape replaces them, and they'd stay until 30 days after their date. Their time was lost too (start at midnight).
+- **Fix:** `repairTitle` reads the title, time and place back from the saved card text ("Jan 13 · 2:30 PM Tips, Tricks, and Final Policy Q&A Administration : 101 Paw · 15 signups"). Checked live after the push: "Tips, Tricks, and Final Policy Q&A", Jan 13 at 2:30 PM, Administration : 101.
+
+### Fixed: myUMBC /events lost its day, time and place since about Dec 22 (new bug 38)
+- **Found by:** the scraper log. `[myUMBC /events]` said "6 with a place" on Dec 21 and "0 with a place" from Dec 25, with "tags: a": the box found around each link held only the link.
+- **Fix** (`myumbc_scraper.py`): when that box holds only the link, `_card_box` uses the widest box around it that holds no other event. Rows already saved with their title as the date are deleted by the prune once no run re-saves them (`main.py`).
+- **Checked:** a scraper run by hand after the push said `[myUMBC /events] 6 events, 6 with a place` and pruned 7 rows.
+
+### Small: "6 paws" in places
+- `extractLocation` read myUMBC's counters as part of a room ("The Commons: Skylight 6 paws"). A number before paws, signups or comments now ends the room.
+
+### How I checked
+- New tests: 6 real saved card texts, "Tickets" rows in both orders and alone, the counters (JS); the Tickets button before and after the title link, button titles, a link alone in its box, the title-as-date prune (Python). `npm test`: 44 web and 83 scraper tests pass. CI tests, CodeQL and the Vercel deploy passed.
+- Read the live list after the push and the hand-run scrape: no "Tickets" or time-only titles in the part I could read; the Kwanzaa event shows once, with its place.
+- **Not checked:** the whole live list (the reader stops at about 120,000 characters, so a third to a half is unseen), myUMBC's and Eventbrite's pages themselves (blocked from the cloud box; the card fix is built from the log), and a real phone.
+- **Couldn't confirm:** whether the Dec 25 multi-day fix shows on real rows. No `multi_day` event was in the part of the list I could read.
+
 ## Backlog (ranked, Dec 11 2026 review)
 
 Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first, then features, each roughly in the order I'd do them. Size: tiny (minutes), small (one run), medium (a run or two), large (several runs).
@@ -443,6 +469,18 @@ Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first
 33. **Done Dec 25.** ~~Day-only events show "12:00 AM to 1:00 AM" and "Happening now" at midnight.~~
 34. **Done Dec 25.** ~~"Noon" and "midnight" aren't read as times.~~
 35. **Done Dec 25.** ~~"12-01-2026" is read as UTC midnight.~~
+
+36. **Done Dec 27.** ~~Eventbrite's "Tickets" button is saved as a second event.~~
+37. **Done Dec 27.** ~~myUMBC events saved as "4 PM" keep that title.~~
+38. **Done Dec 27.** ~~myUMBC /events loses day, time and place (box holds only the link).~~
+
+39. **Eventbrite places dropped from 16 of 20 (Dec 21) to 6 of 20.** Seen in the Dec 25 and 27 logs. The card layout may have changed again. Needs the page (blocked here); a log line with the first card's parts, like myUMBC's, would show why. Small.
+
+40. **Some Eventbrite events have no date** ("Ravens Rooftop NYE Party", "The Bygone Ball" show as ongoing). Probably the same card change as 39. Small.
+
+41. **Biology finds 0 events** every run since at least Dec 21 (biology.umbc.edu/seminars-events/). Could be the break, or the page moved. Small.
+
+**Next up (Dec 27):** 39 and 40 (add a log line first), 41, then 25 and 21. Still waiting on you: 29 (Patch), 23 (new Discord webhook), 3 (Discord invite link).
 
 **Next up (Dec 25):** after the next scrape, check that UMBC Events and Library rows over several days now carry their last day. Still open: 29 (Patch, your call), 23 (Discord webhook, yours), 3 (Discord invite link), 25 and 21 (need the blocked pages), feature 5 (browser alerts).
 
