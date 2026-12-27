@@ -30,6 +30,10 @@ _DATE_PART = re.compile(
 )
 
 
+# The event number in a myUMBC link: /events/161174 or /groups/careers/events/161174.
+_EVENT_NUM = re.compile(r'/events/(\d+)')
+
+
 class MyUMBCScraper(BaseScraper):
     """Scraper for the myUMBC Events calendar (https://my.umbc.edu/events)."""
 
@@ -81,6 +85,34 @@ class MyUMBCScraper(BaseScraper):
         return with_time(first) if first is not None else ""
 
     @staticmethod
+    def _card_box(a, container):
+        """The event's whole card, when the box found around its link holds only the link.
+
+        Since about Dec 22 2026 the first box with "event" or "item" in its class
+        around a link on /events holds just that link (the scraper's log says
+        "tags: a"), so the day, time and place were missed: events were saved with
+        their title as the date and no place. Then the card is the widest box
+        around the link that holds no other event.
+        """
+        own = a.get_text(" ", strip=True)
+        if container.get_text(" ", strip=True) != own:
+            return container
+        mine = _EVENT_NUM.search(a["href"])
+        best = container
+        box = container
+        for _ in range(6):
+            up = box.parent
+            if up is None or up.name in ("body", "html", "[document]"):
+                break
+            ids = {m.group(1) for m in (_EVENT_NUM.search(x["href"]) for x in up.find_all("a", href=True)) if m}
+            if mine and ids - {mine.group(1)}:
+                break
+            box = up
+            if box.get_text(" ", strip=True) != own:
+                best = box
+        return best
+
+    @staticmethod
     def _boxes(a) -> str:
         """The tag names and classes around a link, for the log: "li.event > ul.list"."""
         names = []
@@ -121,6 +153,7 @@ class MyUMBCScraper(BaseScraper):
                     no_box += 1
                     continue
 
+                container = self._card_box(a, container)
                 text_parts = container.get_text(separator='|', strip=True).split('|')
 
                 title = ""

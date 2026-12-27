@@ -454,6 +454,27 @@ class MyUMBCListingTest(unittest.TestCase):
         self.assertEqual([e["title"] for e in events], ["Community Meeting on Trans Student Issues"])
         self.assertEqual(events[0]["date"], "Thu 3 PM")
 
+    def test_link_alone_in_its_box(self):
+        # Since about Dec 22 the box around the link on /events holds only the link
+        # (log: 'first box: "Exploring Generative AI in Your Course Design..."; tags: a'),
+        # so the day, time and place were missed. They're read from the card around it.
+        page = ("<div class='list'>"
+                "<div class='card'><div class='when'><span>Jan 6</span><span>1 PM</span></div>"
+                "<div class='body'><div class='event-title'><a href='/events/160001'>Exploring Generative AI"
+                " in Your Course Design</a></div><div class='location'>Online</div></div></div>"
+                "<div class='card'><div class='when'><span>Jan 7</span><span>2 PM</span></div>"
+                "<div class='body'><div class='event-title'><a href='/events/160002'>Sites Digital Accessibility"
+                " Drop-In Clinic</a></div><div class='location'>Administration : 101</div></div></div>"
+                "</div>")
+        events, log = self.scrape(page)
+        self.assertEqual([e["title"] for e in events],
+                         ["Exploring Generative AI in Your Course Design", "Sites Digital Accessibility Drop-In Clinic"])
+        self.assertEqual([e["date"] for e in events], ["Jan 6 1 PM", "Jan 7 2 PM"])
+        self.assertTrue(events[0]["description"].startswith("Location: Online — "))
+        self.assertTrue(events[1]["description"].startswith("Location: Administration : 101 — "))
+        self.assertNotIn("Drop-In", events[0]["description"])
+        self.assertEqual(log, "")
+
     def test_says_why_when_nothing_found(self):
         events, log = self.scrape("<title>Login</title><ul><li><a href='/groups/x/events/5'>Thing</a></li></ul>")
         self.assertEqual(events, [])
