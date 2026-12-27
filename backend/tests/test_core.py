@@ -237,6 +237,16 @@ class OldEventCleanupTest(unittest.TestCase):
         old = main._old_event_ids(rows, run_started, today=datetime(2026, 12, 23, 5, 0))
         self.assertEqual(sorted(old), ["tba-old", "today-old"])
 
+    def test_rows_with_their_title_as_date_are_removed(self):
+        run_started = datetime(2026, 12, 27, 23, 0, tzinfo=timezone.utc)
+        title = "Exploring Generative AI in Your Course Design"
+        rows = [
+            {"id": "broken", "title": title, "date": title, "source": "myUMBC", "updated_at": "2026-12-27T18:00:00Z"},
+            {"id": "still-listed", "title": "Ongoing", "date": "Ongoing", "updated_at": "2026-12-27T23:05:00Z"},
+            {"id": "fixed", "title": title, "date": "Jan 6 1 PM", "source": "myUMBC", "updated_at": "2026-12-27T23:05:00Z"},
+        ]
+        self.assertEqual(main._old_event_ids(rows, run_started, today=datetime(2026, 12, 27, 18, 0)), ["broken"])
+
     def test_library_class_sessions_are_removed(self):
         run_started = datetime(2026, 12, 21, 23, 0, tzinfo=timezone.utc)
         rows = [

@@ -543,6 +543,12 @@ def _old_event_ids(rows: List[Dict[str, Any]], run_started: datetime, today: Opt
                 and not refreshed):
             old_ids.append(rid)
             continue
+        # myUMBC rows saved Dec 22-27 2026 with their title as the date: the scraper
+        # now saves the real day under a new ID, so the broken copy goes.
+        title = str(row.get("title") or "").strip()
+        if title and str(row.get("date") or "").strip() == title and not refreshed:
+            old_ids.append(rid)
+            continue
         day = extract_calendar_date(str(row.get("date") or ""), today=today)
         if not _DAY_KEY_RE.fullmatch(day):
             # No real day (weekly, "Ongoing", TBA, an old "Today 2 PM"): kept while
