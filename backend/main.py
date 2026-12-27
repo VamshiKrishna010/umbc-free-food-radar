@@ -322,6 +322,9 @@ def load_existing_events() -> List[Dict[str, Any]]:
 _PLACEHOLDER_TITLES = {
     'no title', 'untitled', 'untitled event', 'event', '',
     'view more', 'featured events', 'weekend', 'today',
+    # Buttons on a card (Eventbrite's "Tickets" link), not an event's name.
+    'tickets', 'ticket', 'get tickets', 'buy tickets', 'register', 'rsvp', 'sign up',
+    'learn more', 'details', 'view details',
 }
 
 _PLACEHOLDER_DESCS = {

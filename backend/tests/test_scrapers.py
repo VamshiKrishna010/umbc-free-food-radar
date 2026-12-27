@@ -76,6 +76,25 @@ class EventbriteCardTest(unittest.TestCase):
         self.assertEqual(read(self.card("Tomorrow at 6:00 PM", "Free"), "x"), ("Tomorrow at 6:00 PM", "", "Free"))
         self.assertEqual(read(self.card("Sat, Jan 10 • 1:00 PM", "Online event"), "x")[1], "")
 
+    def test_tickets_button_is_not_an_event(self):
+        # The card's title link and its "Tickets" button go to the same event with
+        # different tracking queries; the button came first on some cards.
+        link = "/e/its-all-about-the-children-kwanzaa-celebration-tickets-2002171795738"
+        html = (
+            "<section><a href='" + link + "?aff=b'>Tickets</a>"
+            "<div><h3>It's all About the Children: Kwanzaa Celebration</h3>"
+            "<p>Sat, Dec 26 &bull; 6:00 PM</p><p>2100 Ashland Ave</p><p>From $10.00</p></div>"
+            "<a href='https://www.eventbrite.com" + link + "?aff=a'>It's all About the Children: Kwanzaa Celebration</a>"
+            "</section>"
+            "<section><a href='/e/x-tickets-1111111'>Get tickets</a></section>"
+        )
+        scraper = self.eb.EventbriteScraper.__new__(self.eb.EventbriteScraper)
+        events = scraper.parse(self.soup(html, "html.parser"))
+        self.assertEqual([e["title"] for e in events], ["It's all About the Children: Kwanzaa Celebration"])
+        self.assertEqual(events[0]["link"], "https://www.eventbrite.com" + link)
+        self.assertEqual(events[0]["date"], "Sat, Dec 26 • 6:00 PM")
+        self.assertTrue(events[0]["description"].startswith("Location: 2100 Ashland Ave"))
+
     def test_paid_events_are_not_free_food(self):
         from utils.food_detector import FoodDetector
         describe = self.eb.EventbriteScraper.describe

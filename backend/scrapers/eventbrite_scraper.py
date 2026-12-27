@@ -16,6 +16,12 @@ NOT_VENUE_RE = re.compile(
     re.I,
 )
 
+# Link text that is a button, not an event's name. Runs before Dec 27 2026
+# saved the "Tickets" button of a card as a second event called "Tickets".
+BUTTON_TEXT = re.compile(
+    r'^\s*(?:(?:get|buy|find)\s+tickets?|tickets?|register|rsvp|sign\s*up|learn\s+more'
+    r'|(?:view\s+)?details|save|share)\s*$', re.I)
+
 
 class EventbriteScraper(BaseScraper):
     @staticmethod
@@ -94,25 +100,31 @@ class EventbriteScraper(BaseScraper):
             href = a["href"]
             if "/e/" not in href:
                 continue
-                
-            title = a.get_text(strip=True)
-            if len(title) < 5:
-                # sometimes image contains heading
-                h3 = a.find("h3") or (a.find_parent("div") and a.find_parent("div").find("h3"))
-                if h3:
-                    title = h3.get_text(strip=True)
-                    
-            if len(title) < 5 or href in seen_links:
+
+            # A card links to its event more than once (the title, the picture,
+            # a "Tickets" button), with different tracking queries, so compare
+            # links without the query.
+            clean_link = href.split("?")[0].split("#")[0]
+            if not clean_link.startswith("http"):
+                clean_link = "https://www.eventbrite.com" + clean_link
+            if clean_link in seen_links:
                 continue
-                
-            seen_links.add(href)
+
+            title = a.get_text(strip=True)
+            if len(title) < 5 or BUTTON_TEXT.match(title):
+                # The picture or a button: the card's heading is the title.
+                parent = a.find_parent("div")
+                h3 = a.find(["h2", "h3"]) or (parent and parent.find(["h2", "h3"]))
+                title = h3.get_text(strip=True) if h3 else ""
+
+            if len(title) < 5 or BUTTON_TEXT.match(title):
+                # Not marked as seen, so the card's title link can still be read.
+                continue
+
+            seen_links.add(clean_link)
             
             card = a.find_parent("section") or a.find_parent("div", class_=re.compile(r"event-card", re.I))
             date_text, venue, price = self.read_card(card, title)
-
-            clean_link = href.split("?")[0]
-            if not clean_link.startswith("http"):
-                clean_link = "https://www.eventbrite.com" + clean_link
 
             events.append({
                 "title": title[:100],

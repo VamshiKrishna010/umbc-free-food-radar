@@ -144,6 +144,10 @@ class ValidEventTest(unittest.TestCase):
         self.assertFalse(main._is_valid_event({"id": "x", "title": "Fri, Dec 12"}))
         self.assertFalse(main._is_valid_event({"title": "Real event title"}))
         self.assertTrue(main._is_valid_event({"id": "x", "title": "Pizza with the Provost"}))
+        # A card's button saved as a title (Eventbrite's "Tickets" link)
+        self.assertFalse(main._is_valid_event({"id": "x", "title": "Tickets"}))
+        self.assertFalse(main._is_valid_event({"id": "x", "title": "GET TICKETS"}))
+        self.assertTrue(main._is_valid_event({"id": "x", "title": "Tickets for the Retriever Ball"}))
 
 
 class RelativeDateTest(unittest.TestCase):
