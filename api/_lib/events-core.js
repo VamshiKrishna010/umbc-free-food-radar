@@ -97,6 +97,8 @@ const LOCATION_STOP_WORDS = new Set([
   'after', 'before', 'about', 'starting', 'is', 'are', 'will', 'join', 'free', 'come', 'stop',
   'am', 'pm', 'noon', 'today', 'tomorrow', 'tonight', 'this', 'next', 'every',
   'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+  // myUMBC cards end with counters: "The Commons : Skylight 6 paws · 24 signups"
+  'paw', 'paws', 'signup', 'signups', 'comment', 'comments',
 ]);
 
 // Shown when neither the source nor the description says where an event is.
@@ -133,6 +135,8 @@ export function extractLocation(text, rawLocation) {
     if (LOCATION_STOP_WORDS.has(w.toLowerCase())) break;
     // A number followed by AM/PM is a time, not a room.
     if (/^\d{1,2}$/.test(w) && (next === 'am' || next === 'pm')) break;
+    // "6 paws", "24 signups": a myUMBC counter, not a room.
+    if (/^\d+$/.test(w) && /^(?:paws?|signups?|comments?)$/.test(next)) break;
     room.push(w);
   }
   return (room.length ? `${place}: ${room.join(' ')}` : place).slice(0, 45);
@@ -446,8 +450,86 @@ export function dayFromLink(link) {
   return `${m[1]}-${m[2]}-${m[3]}`;
 }
 
+// --- Rows saved with a button or a time as their title ---
+
+// myUMBC cards read before Dec 23 2026 saved the card's time as the title
+// ("4 PM") and the whole card as the description:
+//   "Jan 13 · 2:30 PM Tips, Tricks, and Final Policy Q&A Administration : 101 Paw · 15 signups"
+// These rows are for real events (many in January), and myUMBC's list no longer
+// shows them, so no new scrape replaces them. They are read back from the card text.
+const WHEN_ONLY_TITLE = /^\s*(?:\d{1,2}(?::\d{2})?\s*(?:am|pm)|noon|midnight)\s*$/i;
+const CARD_TEXT = /^\s*(?:(?:new|trending|featured|weekend)\s+)*(.+?)[\s·]+(\d{1,2}(?::\d{2})?\s*(?:am|pm))\s+(.+)$/i;
+// The card's counters at the end: "3 paws · 5 signups", or "Paw · 15 signups"
+// with none yet. Case matters, so a room number ("Administration : 101 Paw")
+// isn't read as a count.
+const CARD_COUNTERS = /\s+(?:\d+\s+paws?|Paw)\b.*$/;
+// Where a myUMBC place box ("Administration : 101") starts, after the title.
+const CARD_PLACES = new RegExp(
+  `\\s(?:${[
+    'The Commons', 'Commons', 'University Center', 'Retriever Activities Center', 'RAC',
+    'Albin O\\. Kuhn', 'AOK', 'Library', 'Administration', 'Information Technology', 'ITE',
+    'Engineering', 'Fine Arts', 'Performing Arts', 'Public Policy', 'Sondheim', 'Sherman',
+    'Meyerhoff', 'Math(?:ematics)? (?:&|and) Psychology', 'Biological Sciences', 'Physics',
+    'Chemistry', 'Interdisciplinary Life Sciences', 'ILSB', 'Event Center', 'True Grits',
+    'Patapsco', 'Potomac', 'Chesapeake', 'Susquehanna', 'Erickson', 'Harbor', 'Bookstore',
+  ].join('|')})\\b`,
+  'i'
+);
+
+// Eventbrite cards have a "Tickets" link to the same event as the title link,
+// and runs before Dec 27 2026 saved it as a second event titled "Tickets".
+const BUTTON_TITLE = /^\s*(?:get |buy )?tickets?\s*$|^\s*(?:register|rsvp|sign up|learn more|details|view details)\s*$/i;
+const EVENTBRITE_LINK = /^https?:\/\/(?:www\.)?eventbrite\.[a-z.]+\/e\/([a-z0-9-]+?)-?(?:tickets-)?(\d{6,})\b/i;
+
+// The title a row should have had, and the date and place that went with it.
+// Returns the row unchanged when its title is fine.
+export function repairTitle(item) {
+  const title = String(item.title || '');
+  if (WHEN_ONLY_TITLE.test(title)) {
+    const m = String(item.description || '').replace(CARD_COUNTERS, '').match(CARD_TEXT);
+    if (!m) return item;
+    let rest = m[3].trim();
+    let place = '';
+    const online = rest.match(/\s+online$/i);
+    if (online) {
+      place = 'Online';
+      rest = rest.slice(0, online.index);
+    } else if (/\s:\s/.test(rest)) {
+      const at = rest.search(CARD_PLACES);
+      if (at > 0 && at < rest.search(/\s:\s/)) {
+        place = rest.slice(at).trim();
+        rest = rest.slice(0, at);
+      }
+    }
+    rest = rest.trim();
+    if (rest.length < 4) return item;
+    // The time went into the title, so the saved date has none ("Jan 13"), or
+    // is only a badge ("New"); the card's own day and time are used then.
+    let date = String(item.date || '').trim();
+    if (!date || /^(?:new|trending|featured|weekend|tba)$/i.test(date)) date = m[1].trim();
+    if (!/\d\s*(?:am|pm)\b|\d:\d{2}/i.test(date)) date = `${date} ${m[2]}`;
+    return {
+      ...item,
+      title: rest,
+      date,
+      location: item.location || place,
+      title_repaired: true,
+    };
+  }
+  if (BUTTON_TITLE.test(title)) {
+    const m = String(item.link || '').match(EVENTBRITE_LINK);
+    if (!m) return item;
+    const words = m[1].replace(/-tickets$/i, '').split('-').filter(Boolean);
+    if (!words.length) return item;
+    const fromSlug = words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+    return { ...item, title: fromSlug, title_repaired: true };
+  }
+  return item;
+}
+
 // One Supabase row as the page uses it, with start and end as Dates.
-export function normalizeEvent(item, now = new Date()) {
+export function normalizeEvent(row, now = new Date()) {
+  const item = repairTitle(row);
   const rawDate = resolveRelativeDate(item.date || item.start_at || '', item.updated_at);
   let dateParsed = parseEventDate(rawDate, now);
   if (!dateParsed.start && dateParsed.kind !== 'recurring') {
@@ -481,6 +563,8 @@ export function normalizeEvent(item, now = new Date()) {
     // true for a run of days ("Jan 5 - 9"): it shows on each day until it ends.
     multi_day: Boolean(dateParsed.multi_day),
     event_type: item.event_type || (item.category === 'important_date' ? 'Deadline' : 'Campus Event'),
+    // Internal: the title was rebuilt by repairTitle; a real one wins in a merge.
+    title_repaired: Boolean(item.title_repaired),
   };
 }
 
@@ -528,7 +612,11 @@ export function deduplicateEvents(events) {
     let groupKey = `${cleanTitle}||${dateKey}`;
     const myumbcMatch = normUrl.match(/my\.umbc\.edu\/(?:groups\/[^/]+\/)?events\/(\d+)/i);
     const localistMatch = normUrl.match(/\/events?\/event\/(\d+)/i) || (ev.id && String(ev.id).match(/^localist:(\d+)/i));
-    if (myumbcMatch) {
+    const eventbriteMatch = rawLink.match(EVENTBRITE_LINK);
+    if (eventbriteMatch) {
+      // One Eventbrite event, one listing, whatever title each copy was saved under.
+      groupKey = `eventbrite:${eventbriteMatch[2]}||${dateKey}`;
+    } else if (myumbcMatch) {
       groupKey = `myumbc:${myumbcMatch[1]}||${dateKey}`;
     } else if (localistMatch) {
       groupKey = `localist:${localistMatch[1]}`;
@@ -547,6 +635,12 @@ export function deduplicateEvents(events) {
       const foodSet = new Set(existing.food_items || []);
       (ev.food_items || []).forEach((f) => foodSet.add(f));
       existing.food_items = [...foodSet];
+
+      // A real title beats one rebuilt from a link or a card.
+      if (existing.title_repaired && !ev.title_repaired) {
+        existing.title = ev.title;
+        existing.title_repaired = false;
+      }
 
       // Promote category if one is food_event
       if (ev.category === 'food_event') existing.category = 'food_event';
@@ -585,7 +679,7 @@ const DROP_WHEN_FALSE = new Set(['timed', 'location_known', 'multi_day']);
 function toWire(ev) {
   const out = {};
   for (const [k, v] of Object.entries(ev)) {
-    if (k === 'food_keyword') continue;
+    if (k === 'food_keyword' || k === 'title_repaired') continue;
     // "2026-12-18T23:00:00Z": whole minutes, so the milliseconds are dropped.
     if (v instanceof Date) out[k] = isNaN(v.getTime()) ? null : v.toISOString().replace('.000Z', 'Z');
     else if (DROP_WHEN_FALSE.has(k) && v === false) continue;

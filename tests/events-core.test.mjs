@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import {
   parseEventDate, extractLocation, stripLocationPrefix, areaOf, extractFoodItems,
   normalizeEvent, deduplicateEvents, processEvents, zoneParts, zonedDate,
-  resolveRelativeDate, dayFromLink,
+  resolveRelativeDate, dayFromLink, repairTitle,
 } from '../api/_lib/events-core.js';
 
 // UMBC wall-clock text, like "2026-12-13 18:00", so failures are easy to read.
@@ -369,4 +369,66 @@ test('Patch events take their day from the link when the date is TBA', () => {
   // A date the card did give wins over the link.
   const dated = normalizeEvent({ id: 'q', title: 'Podcast', date: 'Nov 16, 2026 7 PM', link }, DEC_17);
   assert.equal(at(dated.start), '2026-11-16 19:00');
+});
+
+test('myUMBC rows saved with the card time as title get their title, time and place back', () => {
+    const cases = [
+        ['4 PM', 'Mar 10', 'Mar 10 · 4 PM Maryland Technology Internship Program Hiring Event Online Paw · 1 signup',
+            'Maryland Technology Internship Program Hiring Event', 'Mar 10 4 PM', 'Online'],
+        ['2:30 PM', 'Jan 13', 'Jan 13 · 2:30 PM Tips, Tricks, and Final Policy Q&A Administration : 101 Paw · 15 signups',
+            'Tips, Tricks, and Final Policy Q&A', 'Jan 13 2:30 PM', 'Administration : 101'],
+        ['10 AM', 'Jan 21', 'Jan 21 · 10 AM How I Use Gradescope: Lessons from Five UMBC Instructors Online 3 paws · 5 signups',
+            'How I Use Gradescope: Lessons from Five UMBC Instructors', 'Jan 21 10 AM', 'Online'],
+        ['11:30 AM', 'Dec 2', 'Dec 2 · 11:30 AM Lunch @ The Light The Commons : Skylight 6 paws · 24 signups',
+            'Lunch @ The Light', 'Dec 2 11:30 AM', 'The Commons : Skylight'],
+        ['1 PM', 'Dec 3', 'Dec 3 · 1 PM The Art of the Book Library and Gallery, Albin O. Kuhn : Library Gallery 5 paws · 1 signup',
+            'The Art of the Book', 'Dec 3 1 PM', 'Library and Gallery, Albin O. Kuhn : Library Gallery'],
+        ['8 AM', 'New', 'New Tomorrow 8 AM Flash Sale! 30% off Logo Items and Yum Shoppe Bookstore Paw',
+            'Flash Sale! 30% off Logo Items and Yum Shoppe Bookstore', 'Tomorrow 8 AM', ''],
+    ];
+    for (const [title, date, description, wantTitle, wantDate, wantPlace] of cases) {
+        const got = repairTitle({ title, date, description, source: 'myUMBC' });
+        assert.equal(got.title, wantTitle);
+        assert.equal(got.date, wantDate);
+        assert.equal(got.location || '', wantPlace);
+    }
+    // A real title, or a time title with no card text to read, is left alone.
+    const fine = { title: 'Pizza with the Provost', date: 'Jan 5', description: 'Jan 5 · 4 PM x y z' };
+    assert.equal(repairTitle(fine), fine);
+    assert.equal(repairTitle({ title: '4 PM', date: 'Jan 5', description: '' }).title, '4 PM');
+
+    const ev = processEvents([{ id: 'x', title: '2:30 PM', date: 'Jan 13', source: 'myUMBC',
+        description: 'Jan 13 · 2:30 PM Tips, Tricks, and Final Policy Q&A Administration : 101 Paw · 15 signups' }], DEC_17)[0];
+    assert.equal(ev.title, 'Tips, Tricks, and Final Policy Q&A');
+    assert.equal(at(new Date(ev.start)), '2027-01-13 14:30');
+    assert.equal(ev.timed, true);
+    assert.equal(ev.location, 'Administration : 101');
+    assert.equal('title_repaired' in ev, false);
+});
+
+test('Eventbrite "Tickets" rows take the event name from the link and merge into the real copy', () => {
+    const link = 'https://www.eventbrite.com/e/its-all-about-the-children-kwanzaa-celebration-tickets-2002171795738';
+    assert.equal(repairTitle({ title: 'Tickets', link }).title, 'Its All About The Children Kwanzaa Celebration');
+    assert.equal(repairTitle({ title: 'GET TICKETS', link: 'https://example.com/e/x-tickets-1234567' }).title, 'GET TICKETS');
+
+    const date = 'Sat, Dec 26 • 6:00 PM';
+    const rows = [
+        { id: 'a', title: 'Tickets', date, link, description: 'Tickets', source: 'Eventbrite' },
+        { id: 'b', title: "It's all About the Children: Kwanzaa Celebration", date, link: link + '?aff=ebdssbdestsearch',
+          description: "Location: 2100 Ashland Ave — It's all About the Children: Kwanzaa Celebration. Tickets from $10.00", source: 'Eventbrite' },
+    ];
+    for (const order of [rows, [...rows].reverse()]) {
+        const out = processEvents(order, DEC_17);
+        assert.equal(out.length, 1);
+        assert.equal(out[0].title, "It's all About the Children: Kwanzaa Celebration");
+        assert.equal(out[0].location, '2100 Ashland Ave');
+    }
+    // A "Tickets" row with no real copy still shows the event's name.
+    const lone = processEvents([rows[0]], DEC_17);
+    assert.equal(lone[0].title, 'Its All About The Children Kwanzaa Celebration');
+});
+
+test('myUMBC counters ("6 paws", "24 signups") are not part of a room', () => {
+    assert.equal(extractLocation('Lunch @ The Light The Commons : Skylight 6 paws · 24 signups'), 'The Commons: Skylight');
+    assert.equal(extractLocation('Study break at Commons: Ballroom 2 signups'), 'Commons: Ballroom');
 });
