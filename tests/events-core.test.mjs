@@ -53,6 +53,24 @@ test('parseEventDate: a year-less December date read in January is last December
   assert.equal(at(parseEventDate('Feb 2 5 PM').start), '2027-02-02 17:00');
 });
 
+test('parseEventDate: "4:00 PM-5:30 PM" is not read as a -5:30 zone or the year 2001', () => {
+  // Date() reads "PM-5:30" as an offset and a date with no year as 2001
+  // ("Build to Heal" on Dec 8 showed as Dec 9, 2001 at 9:30 PM).
+  const cases = [
+    ['Tuesday, December 8 4:00 PM-5:30 PM', '2026-12-08 16:00', '2026-12-08 17:30'],
+    ['Tuesday, December 8, 2026 4:00 PM-5:30 PM', '2026-12-08 16:00', '2026-12-08 17:30'],
+    ['Dec 8 4:30-5:30 PM', '2026-12-08 16:30', '2026-12-08 17:30'],
+    ['Jan 12 11:00 AM-12:30 PM', '2027-01-12 11:00', '2027-01-12 12:30'],
+    ['Sat, 12 Dec 2026 18:00:00 -0500', '2026-12-12 18:00', '2026-12-12 19:00'],
+    ['12-01-2026 6:00 PM', '2026-12-01 18:00', '2026-12-01 19:00'],
+  ];
+  for (const [raw, start, end] of cases) {
+    const p = parseEventDate(raw, DEC_17);
+    assert.equal(at(p.start), start, `${raw} start`);
+    assert.equal(at(p.end), end, `${raw} end`);
+  }
+});
+
 test('parseEventDate: slash and ISO dates', () => {
     const cases = [
     ['12/10/2026', '2026-12-10 09:00', '2026-12-10 10:00', false],
@@ -431,4 +449,20 @@ test('Eventbrite "Tickets" rows take the event name from the link and merge into
 test('myUMBC counters ("6 paws", "24 signups") are not part of a room', () => {
     assert.equal(extractLocation('Lunch @ The Light The Commons : Skylight 6 paws · 24 signups'), 'The Commons: Skylight');
     assert.equal(extractLocation('Study break at Commons: Ballroom 2 signups'), 'Commons: Ballroom');
+});
+
+test('repairTitle: UMBC Tickets rows saved as "GET TICKETS" get their name, place and time', () => {
+  const link = 'https://umbctickets.universitytickets.com/w/event.aspx?id=3782';
+  const description = "Men's Basketball vs. Coppin StateRetriever AthleticsChesapeake Employers Insurance Arena"
+    + 'Tuesday, December 29, 2026Tue, Dec 29, 266:00 PM   (ET)GET TICKETS';
+  const ev = processEvents([{ id: 'ev_t', title: 'GET TICKETS', date: 'Tuesday, December 29, 2026',
+    source: 'UMBC Tickets', link, description }], DEC_17)[0];
+  assert.equal(ev.title, "Men's Basketball vs. Coppin State");
+  assert.equal(ev.location, 'Chesapeake Employers Insurance Arena');
+  assert.equal(at(new Date(ev.start)), '2026-12-29 18:00'); // was midnight
+  assert.equal(ev.timed, true);
+
+  // A card from an organizer not listed, or with no date, stays as it was.
+  const other = { title: 'GET TICKETS', link, description: 'Spring ConcertMusic DeptThe Linehan' };
+  assert.equal(repairTitle(other), other);
 });

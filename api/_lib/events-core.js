@@ -239,6 +239,8 @@ export function readTimes(text) {
 // as a "-2026" offset (that made the date UTC midnight, the evening before at UMBC).
 const HAS_ZONE = /(?:\d:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[+-]\d{2}:?\d{2})|\bGMT|\bUTC|\b[ECMP][SD]T)\s*$/i;
 
+const NATIVE_DATE = /^\s*(?:\d{4}-\d{1,2}-\d{1,2}(?!\d)|\d{1,2}-\d{1,2}-\d{4}(?!\d)|(?:[a-z]{3},?\s+)?\d{1,2}\s+[a-z]{3}[a-z]*\.?\s+\d{4}\s+\d{1,2}:\d{2})/i;
+
 const MONTH_INDEX = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 
 // The end of a range of days, right after the first date: "Jan 5 - 9, 2027",
@@ -307,7 +309,11 @@ export function parseEventDate(rawDateStr, now = new Date()) {
     const start = zonedDate(+isoDay[1], +isoDay[2] - 1, +isoDay[3], 9, 0);
     return { start, end: oneHourLater(start), kind, recurrence_text: null, timed: false };
   }
-  const isoTry = new Date(s);
+  // Only machine dates go to Date(): "2026-12-12 18:00", "12-01-2026" or
+  // "Sat, 12 Dec 2026 18:00:00 -0500". Date() also takes "Dec 8 4:30-5:30 PM",
+  // but it reads "-5:30" as a zone and a date with no year as 2001, so such
+  // text is left to the month-name reader below.
+  const isoTry = NATIVE_DATE.test(s) ? new Date(s) : new Date(NaN);
   if (!isNaN(isoTry.getTime()) && s.length > 9 && s.includes('-')) {
     let start = isoTry;
     if (!HAS_ZONE.test(s)) {
@@ -481,6 +487,36 @@ const CARD_PLACES = new RegExp(
 const BUTTON_TITLE = /^\s*(?:get |buy )?tickets?\s*$|^\s*(?:register|rsvp|sign up|learn more|details|view details)\s*$/i;
 const EVENTBRITE_LINK = /^https?:\/\/(?:www\.)?eventbrite\.[a-z.]+\/e\/([a-z0-9-]+?)-?(?:tickets-)?(\d{6,})\b/i;
 
+// UMBC Tickets rows saved before Dec 27 2026 took the "GET TICKETS" button as
+// their title, a day with no time as their date, and the card's text run
+// together as the description:
+//   "Men's Basketball vs. Coppin StateRetriever AthleticsChesapeake Employers Insurance Arena
+//    Tuesday, December 29, 2026Tue, Dec 29, 266:00 PM   (ET)GET TICKETS"
+// The name, place and time are read back from it. The name ends where the
+// organizer's name starts, so only cards from organizers listed here are read.
+const TICKETS_LINK = /^https?:\/\/umbctickets\.universitytickets\.com\//i;
+const TICKETS_ORGANIZERS = ['Retriever Athletics', 'UMBC Athletics'];
+const TICKETS_CARD = new RegExp(
+  `^(.+?)(?:${TICKETS_ORGANIZERS.join('|')})(.*?)`
+  + '((?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, (?:January|February|March|April|May|June|July|August|September|October|November|December) \\d{1,2}, \\d{4})'
+  + '(?:[A-Z][a-z]{2}, [A-Z][a-z]{2} \\d{1,2}, \\d{2}(\\d{1,2}:\\d{2}\\s*[AP]M))?'
+);
+
+function repairTicketsRow(item) {
+  const m = String(item.description || '').match(TICKETS_CARD);
+  if (!m) return item;
+  const name = m[1].trim();
+  if (name.length < 4) return item;
+  const place = m[2].trim();
+  return {
+    ...item,
+    title: name,
+    date: m[4] ? `${m[3]} ${m[4]}` : m[3],
+    location: item.location || place,
+    title_repaired: true,
+  };
+}
+
 // The title a row should have had, and the date and place that went with it.
 // Returns the row unchanged when its title is fine.
 export function repairTitle(item) {
@@ -517,6 +553,7 @@ export function repairTitle(item) {
     };
   }
   if (BUTTON_TITLE.test(title)) {
+    if (TICKETS_LINK.test(String(item.link || ''))) return repairTicketsRow(item);
     const m = String(item.link || '').match(EVENTBRITE_LINK);
     if (!m) return item;
     const words = m[1].replace(/-tickets$/i, '').split('-').filter(Boolean);
