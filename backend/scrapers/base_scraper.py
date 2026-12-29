@@ -1,7 +1,10 @@
 import os
+import re
+import time
 from pathlib import Path
 from abc import ABC, abstractmethod
 from typing import List, Dict, Optional
+from urllib.parse import urlsplit
 import requests
 from bs4 import BeautifulSoup
 from utils.food_detector import FoodDetector
@@ -26,8 +29,26 @@ class BaseScraper(ABC):
         response = getattr(error, "response", None)
         return isinstance(error, requests.HTTPError) and getattr(response, "status_code", None) == 404
 
+    # The Localist scrapers fetch one detail page per event, back to back, from
+    # the same UMBC site. Keep at least this many seconds between two requests to
+    # one host, so a run doesn't hit a department's web server dozens of times a
+    # second.
+    MIN_SECONDS_PER_HOST = 0.5
+    _last_request_at: Dict[str, float] = {}
+
+    @classmethod
+    def _wait_for_host(cls, url: str) -> None:
+        host = urlsplit(url).netloc.lower()
+        last = cls._last_request_at.get(host)
+        if last is not None:
+            gap = cls.MIN_SECONDS_PER_HOST - (time.monotonic() - last)
+            if gap > 0:
+                time.sleep(gap)
+        cls._last_request_at[host] = time.monotonic()
+
     def get_soup(self, url: str) -> BeautifulSoup:
         """Fetches a page and returns a BeautifulSoup object."""
+        self._wait_for_host(url)
         response = requests.get(url, headers=self.headers, timeout=self.REQUEST_TIMEOUT)
         response.raise_for_status()
         return BeautifulSoup(response.text, 'html.parser')
@@ -272,3 +293,73 @@ class BaseScraper(ABC):
                 event['food_keyword'] = self.detector.get_matched_item(all_text)
                 food_events.append(event)
         return food_events
+
+
+class LocalistListScraper(BaseScraper):
+    """A UMBC Localist (WordPress) site's paged event list, with each event's
+    detail page read by scrape_localist_detail.
+
+    SEB, Campus Life, Student Affairs, Biology and Math/Stat all list events the
+    same way: /events/, /events/page/2/, ... with links to /events/event/<id>.
+    A subclass only names its list, its link pattern and its source.
+    """
+
+    BASE_URL = ""
+    EVENTS_URL = ""
+    LINK_PATTERN = r"/events/event/\d+"
+    SOURCE = ""
+    LOG_NAME = ""
+    MAX_PAGES = 8
+    CONTAINER_TAGS = ("article", "div")
+    TITLE_TAGS = ("h2", "h3")
+    TITLE_MAX = 100
+
+    def __init__(self):
+        super().__init__(self.EVENTS_URL)
+        self._seen: set = set()
+
+    def scrape(self) -> List[Dict]:
+        """Every listed event, page by page, until a page lists none or is missing."""
+        all_events = []
+        self._seen = set()
+        for page in range(1, self.MAX_PAGES + 1):
+            url = self.EVENTS_URL if page == 1 else f"{self.EVENTS_URL}page/{page}/"
+            try:
+                events = self._parse_page(self.get_soup(url))
+            except Exception as e:
+                if page > 1 and self.is_not_found(e):
+                    break  # past the last page
+                print(f"Error scraping {self.LOG_NAME} page {page}: {e}")
+                break
+            if not events:
+                break
+            for ev in events:
+                self._seen.add(ev["link"])
+            all_events.extend(events)
+        return all_events
+
+    def _collect_links(self, soup) -> List[tuple]:
+        """(link, title) for each event on a list page, once each."""
+        results = []
+        seen_links = set()
+        for a in soup.find_all("a", href=re.compile(self.LINK_PATTERN)):
+            href = a.get("href", "")
+            link = href if href.startswith("http") else self.BASE_URL + href
+            if link in seen_links:
+                continue
+            seen_links.add(link)
+            container = a.find_parent(list(self.CONTAINER_TAGS))
+            title_el = container.find(list(self.TITLE_TAGS)) if container else None
+            title = title_el.get_text(strip=True) if title_el else a.get_text(strip=True)[:self.TITLE_MAX]
+            if title and len(title) >= 2:
+                results.append((link, title))
+        return results
+
+    def _parse_page(self, soup) -> List[Dict]:
+        """The page's events with their details. An event an earlier page already
+        listed is skipped before its detail page is fetched."""
+        return [
+            self.scrape_localist_detail(link, title, source=self.SOURCE)
+            for link, title in self._collect_links(soup)
+            if link not in self._seen
+        ]

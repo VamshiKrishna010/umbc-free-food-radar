@@ -612,6 +612,60 @@ class NotFoundTest(unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
 
 
+    def test_localist_lists_read_each_event_page_once(self):
+        import contextlib
+        import io
+        from bs4 import BeautifulSoup
+        seb = _load_real("seb_scraper").SEBScraper()
+        pages = {
+            "https://seb.umbc.edu/events/": '<article><h3>Trivia</h3><a href="/events/event/1">x</a></article>'
+                                            '<article><h3>Bingo</h3><a href="/events/event/2">x</a></article>',
+            # Page 2 repeats Bingo and adds one.
+            "https://seb.umbc.edu/events/page/2/": '<article><h3>Bingo</h3><a href="/events/event/2">x</a></article>'
+                                                   '<article><h3>Movie</h3><a href="https://seb.umbc.edu/events/event/3">x</a></article>',
+        }
+        details = []
+
+        def fake_get_soup(url):
+            if url in pages:
+                return BeautifulSoup(pages[url], "html.parser")
+            raise self.error(404)
+
+        def fake_detail(link, title, source=""):
+            details.append(link)
+            return {"title": title, "date": "TBA", "description": "", "link": link, "source": source}
+
+        seb.get_soup = fake_get_soup
+        seb.scrape_localist_detail = fake_detail
+        with contextlib.redirect_stdout(io.StringIO()):
+            events = seb.scrape()
+        self.assertEqual([e["title"] for e in events], ["Trivia", "Bingo", "Movie"])
+        self.assertEqual(details, ["https://seb.umbc.edu/events/event/1", "https://seb.umbc.edu/events/event/2",
+                                   "https://seb.umbc.edu/events/event/3"])
+        self.assertEqual({e["source"] for e in events}, {"Student Events Board"})
+
+    def test_requests_to_one_host_are_spaced_out(self):
+        Base = self.Base
+        slept = []
+        saved = (Base._last_request_at, _time_module().sleep)
+        Base._last_request_at = {}
+        _time_module().sleep = slept.append
+        try:
+            Base._wait_for_host("https://seb.umbc.edu/events/")
+            Base._wait_for_host("https://seb.umbc.edu/events/event/1")
+            Base._wait_for_host("https://biology.umbc.edu/seminars-events/")
+        finally:
+            Base._last_request_at, _time_module().sleep = saved
+        self.assertEqual(len(slept), 1)
+        self.assertGreater(slept[0], 0)
+        self.assertLessEqual(slept[0], Base.MIN_SECONDS_PER_HOST)
+
+
+def _time_module():
+    import time
+    return time
+
+
 MEETUP_PAGE = """
 <html><head>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":"Baltimore Coders"}</script>
@@ -960,3 +1014,39 @@ class CareerCenterSelfLinkTest(unittest.TestCase):
         self.assertTrue(same("http://www.careers.umbc.edu/employers/career-fairs-events?ref=nav#top"))
         self.assertTrue(same("https://careers.umbc.edu/tools/workshops"))
         self.assertFalse(same("https://careers.umbc.edu/events/event/123"))
+
+
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class DiscordNotifierTest(unittest.TestCase):
+    def test_a_failed_post_never_prints_the_webhook_url(self):
+        import contextlib
+        import importlib.util as iu
+        import io
+        import requests
+        spec = iu.spec_from_file_location("real_notifier", os.path.join(BACKEND, "utils", "notifier.py"))
+        mod = iu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        secret = "https://discord.com/api/webhooks/123/SECRET-TOKEN"
+        sent = []
+
+        def refuse(url, **kwargs):
+            sent.append(kwargs["data"])
+            raise requests.ConnectionError(f"Max retries exceeded with url: {url}")
+
+        class NotFound:
+            ok, status_code = False, 404
+
+        saved = mod.requests.post
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                mod.requests.post = refuse
+                mod.DiscordNotifier(secret).notify({"title": "@everyone pizza", "link": "javascript:x"})
+                mod.requests.post = lambda url, **kw: NotFound()
+                mod.DiscordNotifier(secret).notify({"title": "Pizza"})
+        finally:
+            mod.requests.post = saved
+        self.assertNotIn("SECRET-TOKEN", out.getvalue())
+        self.assertIn("HTTP 404", out.getvalue())
+        self.assertIn('"allowed_mentions": {"parse": []}', sent[0])
+        self.assertNotIn("javascript", sent[0])

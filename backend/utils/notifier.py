@@ -27,6 +27,8 @@ class DiscordNotifier:
         title = f"🍕 Free Food Alert: {str(event.get('title') or 'Event').strip()}"[:256]
         link = str(event.get('link') or '').strip()
         payload = {
+            # Scraped text never pings anyone, even if it says @everyone.
+            "allowed_mentions": {"parse": []},
             "embeds": [{
                 "title": title,
                 "description": desc,
@@ -49,6 +51,10 @@ class DiscordNotifier:
                 headers={'Content-Type': 'application/json'},
                 timeout=(10, 20),
             )
-            response.raise_for_status()
-        except Exception as e:
-            print(f"Error sending Discord notification: {e}")
+        except requests.RequestException as e:
+            # Not the error text: requests puts the full URL in it, and the
+            # webhook URL holds the secret token that lets anyone post here.
+            print(f"Error sending Discord notification: {type(e).__name__}")
+            return
+        if not response.ok:
+            print(f"Error sending Discord notification: HTTP {response.status_code}")
