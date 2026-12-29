@@ -288,3 +288,26 @@ test('a deadline says when it is due in words, and a break that has begun is goi
   assert.equal(app.deadlineCountdown(later, now), 'Due in 4 days (Mon, Dec 21)');
   assert.equal(app.deadlineCountdown(past, now), 'Was due Tue, Dec 15');
 });
+
+test('deadline countdowns count the same way on every list', () => {
+  const app = loadApp(DEC_17);
+  const [today, tomorrow, later, past, brk, tba] = fromApi(app, [
+    { id: 'a', title: 'Grades due', date: 'Dec 17, 2026', category: 'important_date' },
+    { id: 'b', title: 'Pay bill', date: 'Dec 18, 2026', category: 'important_date' },
+    { id: 'c', title: 'Classes start', date: 'Jan 27, 2027', category: 'important_date' },
+    { id: 'd', title: 'Drop deadline', date: 'Dec 10, 2026', category: 'important_date' },
+    { id: 'e', title: 'Winter break', date: 'Dec 15 - Jan 5, 2027', category: 'important_date' },
+    { id: 'f', title: 'Housing form', date: 'TBA', category: 'important_date' },
+  ]).sort((x, y) => x.id.localeCompare(y.id));
+  const show = (d) => app.countdownParts(d).html;
+  assert.equal(show(today), 'Today');
+  assert.equal(show(tomorrow), '1<small>day</small>');
+  assert.equal(show(later), '41<small>days</small>');
+  assert.equal(show(past), 'Past');
+  assert.equal(show(brk), 'Now');
+  assert.equal(show(tba), 'TBA');
+  // Saved deadlines used their own copy, which said "-7 days" and "0 days".
+  const row = app.renderDeadlineRow(past);
+  assert.match(row, />Past</);
+  assert.doesNotMatch(row, /-\d/);
+});

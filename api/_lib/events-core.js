@@ -49,6 +49,14 @@ export function zonedDate(y, mo, d, h = 0, mi = 0) {
   return new Date(t);
 }
 
+// True when y-mo-d (mo 0-11) is a real day. zonedDate rolls "Jan 32" over to
+// Feb 1, so a bad day in the source has to be caught before it gets there.
+export function isRealDay(y, mo, d) {
+  if (!Number.isInteger(y) || !Number.isInteger(mo) || !Number.isInteger(d)) return false;
+  if (mo < 0 || mo > 11 || d < 1) return false;
+  return d <= new Date(Date.UTC(y, mo + 1, 0)).getUTCDate();
+}
+
 // --- Food words, places and buildings ---
 
 // Food tags shown on a row and used by "Free food only". Whole words only, so
@@ -263,7 +271,7 @@ const MAX_RANGE_DAYS = 366;
 // them and ends at midnight after day b. null when b is not after a.
 function multiDay(a, b, before, after, defaultHour) {
   const span = (Date.UTC(b.y, b.mo, b.d) - Date.UTC(a.y, a.mo, a.d)) / DAY;
-  if (!(span >= 1 && span <= MAX_RANGE_DAYS) || b.mo > 11 || b.d < 1 || b.d > 31) return null;
+  if (!(span >= 1 && span <= MAX_RANGE_DAYS) || !isRealDay(b.y, b.mo, b.d)) return null;
   const tBefore = readTimes(before);
   const tAfter = readTimes(after);
   const first = tBefore || tAfter;
@@ -301,11 +309,14 @@ export function parseEventDate(rawDateStr, now = new Date()) {
   }
 
   const kind = 'one_time';
+  // A day that doesn't exist ("Feb 30", "13/45/2026") is no date at all.
+  const noDate = { start: null, end: null, kind: 'ongoing', recurrence_text: s };
   const oneHourLater = (start) => new Date(start.getTime() + HOUR);
 
   // 1. ISO dates. A bare "2026-12-10" is a day with no time: 9 AM at UMBC.
   const isoDay = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (isoDay) {
+    if (!isRealDay(+isoDay[1], +isoDay[2] - 1, +isoDay[3])) return noDate;
     const start = zonedDate(+isoDay[1], +isoDay[2] - 1, +isoDay[3], 9, 0);
     return { start, end: oneHourLater(start), kind, recurrence_text: null, timed: false };
   }
@@ -313,6 +324,11 @@ export function parseEventDate(rawDateStr, now = new Date()) {
   // "Sat, 12 Dec 2026 18:00:00 -0500". Date() also takes "Dec 8 4:30-5:30 PM",
   // but it reads "-5:30" as a zone and a date with no year as 2001, so such
   // text is left to the month-name reader below.
+  const ymd = s.match(/^\s*(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/);
+  const mdy = s.match(/^\s*(\d{1,2})-(\d{1,2})-(\d{4})(?!\d)/);
+  if ((ymd && !isRealDay(+ymd[1], +ymd[2] - 1, +ymd[3])) || (mdy && !isRealDay(+mdy[3], +mdy[1] - 1, +mdy[2]))) {
+    return noDate;
+  }
   const isoTry = NATIVE_DATE.test(s) ? new Date(s) : new Date(NaN);
   if (!isNaN(isoTry.getTime()) && s.length > 9 && s.includes('-')) {
     let start = isoTry;
@@ -331,6 +347,7 @@ export function parseEventDate(rawDateStr, now = new Date()) {
     const yr = yrRaw < 100 ? (yrRaw > 50 ? 1900 + yrRaw : 2000 + yrRaw) : yrRaw;
     const mo = parseInt(slashMatch[1], 10) - 1;
     const day = parseInt(slashMatch[2], 10);
+    if (!isRealDay(yr, mo, day)) return noDate;
 
     const rest = s.slice(slashMatch.index + slashMatch[0].length);
     const endSlash = rest.match(SLASH_END);
@@ -390,6 +407,7 @@ export function parseEventDate(rawDateStr, now = new Date()) {
       if (diff < -183 * DAY) yr += 1;
       else if (diff > 183 * DAY) yr -= 1;
     }
+    if (!isRealDay(yr, mo, day)) return noDate;
 
     if (mo2 !== null) {
       if (y2 === null) y2 = wraps ? yr + 1 : yr;

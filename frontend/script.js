@@ -886,23 +886,27 @@
     }).join('');
   }
 
-  function renderDeadlinesView(deadlinesList) {
-    const now = new Date();
-    const urgent = deadlinesList.filter((d) => d.start && dayDiff(d.start, now) <= 7);
-    const later = deadlinesList.filter((d) => !d.start || dayDiff(d.start, now) > 7);
+  // Days left on a deadline's countdown: "Today", "Now" (a break going on),
+  // "Past", or a number with "day"/"days". Used by the deadline rows and the
+  // side rail, so both count the same way.
+  function countdownParts(d, now = new Date()) {
+    const n = d.start ? dayDiff(d.start, now) : 0;
+    // A run of days that has begun and not ended (like a break) is going on now.
+    const going = Boolean(d.start && d.multi_day && n < 0 && coversDay(d, now));
+    const big = !d.start ? 'TBA' : going ? 'Now' : n === 0 ? 'Today' : n < 0 ? 'Past' : n;
+    const small = !d.start || going || n <= 0 ? '' : n === 1 ? 'day' : 'days';
+    return { n, big, small, html: `${big}${small ? `<small>${small}</small>` : ''}` };
+  }
 
-    const renderRowDl = (d) => {
-      const n = d.start ? dayDiff(d.start, now) : 0;
-      // A run of days that has begun and not ended (like a break) is going on now.
-      const going = d.start && d.multi_day && n < 0 && coversDay(d, now);
-      const cls = n <= 3 ? 'urgent' : n <= 7 ? 'soon' : 'later';
-      const big = going ? 'Now' : n === 0 ? 'Today' : n < 0 ? 'Past' : n;
-      const small = going || n <= 0 ? '' : n === 1 ? 'day' : 'days';
-      const isSaved = savedEventIds.has(d.id);
+  // One deadline row, on the Deadlines tab and among Saved deadlines.
+  function renderDeadlineRow(d, now = new Date()) {
+    const { n, html } = countdownParts(d, now);
+    const cls = n <= 3 ? 'urgent' : n <= 7 ? 'soon' : 'later';
+    const isSaved = savedEventIds.has(d.id);
 
-      return `
+    return `
         <article class="dl-row" data-id="${esc(d.id)}" onclick="window.app.openEvent(this.dataset.id)">
-          <div class="countdown ${cls}">${big}${small ? `<small>${small}</small>` : ''}</div>
+          <div class="countdown ${cls}">${html}</div>
           <div>
             <h3>${esc(d.title)}</h3>
             <div class="meta">
@@ -910,12 +914,17 @@
               <span>${esc(d.source)}</span>
             </div>
           </div>
-          <button class="save ${isSaved ? 'on' : ''}" aria-label="Save" data-id="${esc(d.id)}" onclick="window.app.toggleSave(this.dataset.id, event)">
+          <button class="save ${isSaved ? 'on' : ''}" aria-label="${isSaved ? 'Remove from saved' : 'Save'}" data-id="${esc(d.id)}" onclick="window.app.toggleSave(this.dataset.id, event)">
             ${icon('bookmark')}
           </button>
         </article>
       `;
-    };
+  }
+
+  function renderDeadlinesView(deadlinesList) {
+    const now = new Date();
+    const urgent = deadlinesList.filter((d) => d.start && dayDiff(d.start, now) <= 7);
+    const later = deadlinesList.filter((d) => !d.start || dayDiff(d.start, now) > 7);
 
     return `
       <div class="wrap page-intro">
@@ -932,8 +941,8 @@
               <p>No academic deadlines matched your filters. Try All or another date.</p>
               <button class="btn primary" onclick="window.app.resetFilters()">Reset filters</button>
             </div>` : ''}
-          ${urgent.length ? `<section class="dl-group"><h2>Next 7 days</h2>${urgent.map(renderRowDl).join('')}</section>` : ''}
-          ${later.length ? `<section class="dl-group"><h2>Upcoming this semester</h2>${later.map(renderRowDl).join('')}</section>` : ''}
+          ${urgent.length ? `<section class="dl-group"><h2>Next 7 days</h2>${urgent.map((d) => renderDeadlineRow(d, now)).join('')}</section>` : ''}
+          ${later.length ? `<section class="dl-group"><h2>Upcoming this semester</h2>${later.map((d) => renderDeadlineRow(d, now)).join('')}</section>` : ''}
         </main>
         <aside class="rail">
           ${renderMiniCalendar()}
@@ -978,13 +987,7 @@
           ${savedList.some((e) => e.category === 'important_date') ? `
             <section class="dl-group">
               <h2>Saved Deadlines</h2>
-              ${savedList.filter((e) => e.category === 'important_date').map((d) => `
-                <article class="dl-row" data-id="${esc(d.id)}" onclick="window.app.openEvent(this.dataset.id)">
-                  <div class="countdown urgent">${d.start ? dayDiff(d.start) : 0}<small>days</small></div>
-                  <div><h3>${esc(d.title)}</h3><div class="meta">${d.start ? longDate(d.start) : 'TBA'}</div></div>
-                  <button class="save on" data-id="${esc(d.id)}" onclick="window.app.toggleSave(this.dataset.id, event)">${icon('bookmark')}</button>
-                </article>
-              `).join('')}
+              ${savedList.filter((e) => e.category === 'important_date').map((d) => renderDeadlineRow(d)).join('')}
             </section>
           ` : ''}
         </main>
@@ -1079,9 +1082,7 @@
             <div class="panel list-tight">
               ${deadlinesUpcoming.map((d) => `
                 <div class="mini-row" role="button" tabindex="0" data-id="${esc(d.id)}" onclick="window.app.openEvent(this.dataset.id)">
-                  <div class="countdown ${dayDiff(d.start) <= 3 ? 'urgent' : 'soon'}">
-                    ${dayDiff(d.start) === 0 ? 'Today' : dayDiff(d.start)}<small>${dayDiff(d.start) === 0 ? '' : 'days'}</small>
-                  </div>
+                  <div class="countdown ${dayDiff(d.start) <= 3 ? 'urgent' : 'soon'}">${countdownParts(d).html}</div>
                   <div>
                     <strong>${esc(d.title)}</strong>
                     <span>${shortDate(d.start)}, ${esc(d.source)}</span>
@@ -1352,22 +1353,21 @@
       { id: 'saved', label: 'Saved', icon: 'bookmark', n: savedBadgeCount(allEvents, savedEventIds, now) },
     ];
 
-    document.getElementById('primaryNav').innerHTML = NAV.map((n) => `
+    // The top bar and the phone's bottom bar: the same buttons, drawn two ways.
+    const navButton = (n, inner) => `
       <button data-view="${n.id}" ${n.id === activeView ? 'aria-current="page"' : ''} onclick="window.app.setView('${n.id}')">
-        ${icon(n.icon, 'icon-sm')}${n.label}
-        <span class="count">${n.n}</span>
+        ${inner}
       </button>
-    `).join('');
-
-    document.getElementById('bottomNav').innerHTML = NAV.map((n) => `
-      <button data-view="${n.id}" ${n.id === activeView ? 'aria-current="page"' : ''} onclick="window.app.setView('${n.id}')">
-        <span class="pill">
+    `;
+    document.getElementById('primaryNav').innerHTML = NAV.map((n) => navButton(n,
+      `${icon(n.icon, 'icon-sm')}${n.label}
+        <span class="count">${n.n}</span>`)).join('');
+    document.getElementById('bottomNav').innerHTML = NAV.map((n) => navButton(n,
+      `<span class="pill">
           ${icon(n.icon)}
           ${n.n > 0 ? `<span class="badge">${n.n > 99 ? '99+' : n.n}</span>` : ''}
         </span>
-        ${n.label}
-      </button>
-    `).join('');
+        ${n.label}`)).join('');
 
     let contentHtml = '';
 
@@ -1631,7 +1631,7 @@
       localIsoDate, safeHttpUrl, isSafeId, isLegacyLinkId,
       icsText, icsFold, buildIcs, fromWire, eventsFromWire,
       isUpcoming, savedBadgeCount, getGoogleCalendarUrl, isLiveNow, coversDay, deadlineCountdown,
-      saveOfflineCopy, readOfflineCopy, offlineLabel,
+      saveOfflineCopy, readOfflineCopy, offlineLabel, countdownParts, renderDeadlineRow,
     };
   }
 

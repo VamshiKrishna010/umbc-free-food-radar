@@ -466,3 +466,22 @@ test('repairTitle: UMBC Tickets rows saved as "GET TICKETS" get their name, plac
   const other = { title: 'GET TICKETS', link, description: 'Spring ConcertMusic DeptThe Linehan' };
   assert.equal(repairTitle(other), other);
 });
+
+test('a day that does not exist is no date, not the next month', () => {
+  const now = new Date('2026-12-29T12:00:00Z');
+  for (const text of ['Jan 32', 'Feb 30, 2027 6 PM', '13/45/2026', '2/30/2027', '2026-02-30', '2026-02-30 18:00', '02-30-2026', 'Jan 5 - Jan 40, 2027']) {
+    const r = parseEventDate(text, now);
+    if (text.startsWith('Jan 5')) {
+      // The start is real; only the made-up end is dropped.
+      assert.equal(r.start.toISOString(), '2027-01-05T05:00:00.000Z', text);
+      assert.equal(r.multi_day, undefined, text);
+      continue;
+    }
+    assert.equal(r.start, null, text);
+    assert.equal(r.kind, 'ongoing', text);
+  }
+  // Real days on either side still read.
+  assert.equal(parseEventDate('Feb 28, 2027', now).start.toISOString(), '2027-02-28T05:00:00.000Z');
+  assert.equal(parseEventDate('2/29/2028', now).start.toISOString(), '2028-02-29T14:00:00.000Z');
+  assert.equal(parseEventDate('12-31-2026', now).start.toISOString(), '2026-12-31T05:00:00.000Z');
+});
