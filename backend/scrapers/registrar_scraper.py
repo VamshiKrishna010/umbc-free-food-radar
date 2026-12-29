@@ -2,6 +2,7 @@
 from scrapers.base_scraper import BaseScraper
 from typing import List, Dict
 import re
+from bs4 import Comment, NavigableString
 from urllib.parse import urljoin, urlparse
 
 
@@ -46,6 +47,16 @@ class RegistrarScraper(BaseScraper):
                 links.append(url)
         return links
 
+    @staticmethod
+    def cell_lines(cell) -> List[str]:
+        """A table cell's lines, split at <br>, with runs of spaces made one."""
+        text = "".join(
+            "\u2029" if getattr(node, "name", None) == "br"
+            else (node if isinstance(node, NavigableString) and not isinstance(node, Comment) else "")
+            for node in cell.descendants
+        )
+        return [line for line in (re.sub(r"\s+", " ", part).strip() for part in text.split("\u2029")) if line]
+
     def scrape(self) -> List[Dict]:
         """Scrape important dates from all registrar calendar pages."""
         all_dates = []
@@ -89,7 +100,12 @@ class RegistrarScraper(BaseScraper):
                 cells = row.find_all(['th', 'td'])
                 if not cells:
                     continue
-                texts = [c.get_text(strip=True) for c in cells]
+                # A cell can hold several lines split by <br> ("First Day Of Classes<br>
+                # Late Registration Begins"): each line is its own event, with the
+                # details line beside it. Text pieces keep their spaces ("Registration
+                # is", not "Registrationis" around a link).
+                lines = [self.cell_lines(c) for c in cells]
+                texts = [" ".join(parts) for parts in lines]
                 
                 if header is None and len(texts) >= 2:
                     lower_texts = [t.lower() for t in texts]
@@ -108,18 +124,23 @@ class RegistrarScraper(BaseScraper):
                     event_col_actual = event_col if event_col < len(texts) else len(texts) - 2
                     details_col_actual = details_col if details_col < len(texts) else len(texts) - 1
                     title = texts[event_col_actual]
-                    details = texts[details_col_actual] if details_col_actual != event_col_actual and details_col_actual < len(texts) else ''
+                    has_details = details_col_actual != event_col_actual and details_col_actual < len(texts)
+                    details = texts[details_col_actual] if has_details else ''
                     if not re.match(r'^\d{1,2}/\d{1,2}/\d{2,4}$', date_str.strip()):
                         date_str = texts[0] if len(texts) > 2 else date_str
                     if date_str and title and not title.lower().startswith('date') and not title.lower().startswith('event'):
-                        event = {
-                            'title': title,
-                            'date': date_str,
-                            'description': details,
-                            'link': base_url,
-                            'source': 'UMBC Registrar',
-                        }
-                        events.append(event)
+                        titles = lines[event_col_actual] or [title]
+                        detail_lines = lines[details_col_actual] if has_details else []
+                        for i, one_title in enumerate(titles):
+                            # Details go line by line when there's one per event.
+                            one_details = detail_lines[i] if len(detail_lines) == len(titles) else details
+                            events.append({
+                                'title': one_title,
+                                'date': date_str,
+                                'description': one_details,
+                                'link': base_url,
+                                'source': 'UMBC Registrar',
+                            })
         
         if not events:
             list_items = soup.find_all(['li', 'p'])

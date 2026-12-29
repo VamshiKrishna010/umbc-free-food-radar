@@ -247,6 +247,20 @@ class OldEventCleanupTest(unittest.TestCase):
         ]
         self.assertEqual(main._old_event_ids(rows, run_started, today=datetime(2026, 12, 27, 18, 0)), ["broken"])
 
+    def test_joined_registrar_titles_are_removed(self):
+        run_started = datetime(2026, 12, 28, 23, 0, tzinfo=timezone.utc)
+        old = "2026-12-28T21:00:00Z"
+        rows = [
+            {"id": "joined", "title": "Last Day Of ClassesDeadline For Complete Term Withdrawals",
+             "source": "UMBC Registrar", "date": "05/07/2027", "updated_at": old},
+            {"id": "split", "title": "Last Day Of Classes", "source": "UMBC Registrar", "date": "05/07/2027",
+             "updated_at": "2026-12-28T23:05:00Z"},
+            {"id": "phd", "title": "PhD Defense Deadline", "source": "UMBC Registrar", "date": "04/02/2027",
+             "updated_at": old},
+            {"id": "other", "title": "Game NightMovies", "source": "UMBC Events", "date": "Feb 2, 2027", "updated_at": old},
+        ]
+        self.assertEqual(main._old_event_ids(rows, run_started, today=datetime(2026, 12, 28, 18, 0)), ["joined"])
+
     def test_library_class_sessions_are_removed(self):
         run_started = datetime(2026, 12, 21, 23, 0, tzinfo=timezone.utc)
         rows = [

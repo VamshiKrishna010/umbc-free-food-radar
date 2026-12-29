@@ -544,6 +544,23 @@ class RegistrarCalendarTest(unittest.TestCase):
         self.assertEqual(dates[1]["link"], "https://registrar.umbc.edu/winter-academic-calendar/")
         self.assertNotIn("https://registrar.umbc.edu/fall-undergraduate-academic-calendar/", asked)
 
+    def test_cells_with_several_lines_give_one_event_each(self):
+        html = """<table><tr><th>Date</th><th>Event</th><th>Details</th></tr>
+<tr><td>01/25/2027</td><td>First Day Of Classes<br>Late Registration Begins</td>
+<td>First day of classes for the term<br>Late Registration begins (<a href="/fees">late fee applies</a>)</td></tr>
+<tr><td>05/07/2027</td><td>Last Day Of Classes<br/>Deadline For Complete Term Withdrawals<br></td><td>One line</td></tr>
+<tr><td>01/18/2027</td><td>New Non-degree Seeking Registration Begins</td>
+<td>Registration <a href="/x">is</a> open<!-- note --> now.</td></tr>
+</table>"""
+        events = self.Registrar()._parse_calendar_page(self.soup(html, "html.parser"), "https://registrar.umbc.edu/x/")
+        self.assertEqual([(e["date"], e["title"], e["description"]) for e in events], [
+            ("01/25/2027", "First Day Of Classes", "First day of classes for the term"),
+            ("01/25/2027", "Late Registration Begins", "Late Registration begins (late fee applies)"),
+            ("05/07/2027", "Last Day Of Classes", "One line"),
+            ("05/07/2027", "Deadline For Complete Term Withdrawals", "One line"),
+            ("01/18/2027", "New Non-degree Seeking Registration Begins", "Registration is open now."),
+        ])
+
     def test_falls_back_when_index_fails(self):
         asked = []
 

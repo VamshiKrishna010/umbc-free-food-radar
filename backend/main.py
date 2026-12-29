@@ -518,6 +518,8 @@ def _parse_timestamp(value: Any) -> Optional[datetime]:
 # which the Library scraper now skips; ones saved before that are removed.
 LIBRARY_SOURCES = {"AOK Library", "Library Workshops"}
 COURSE_SESSION = re.compile(r"^\s*[A-Z]{2,4}\s?\d{3}[A-Z]?\b")
+# Two words run together, "ClassesDeadline": a lower-case letter then a capital.
+_JOINED_TITLE = re.compile(r"[a-z]{2}[A-Z][a-z]")
 
 
 def _old_event_ids(rows: List[Dict[str, Any]], run_started: datetime, today: Optional[datetime] = None) -> List[str]:
@@ -547,6 +549,12 @@ def _old_event_ids(rows: List[Dict[str, Any]], run_started: datetime, today: Opt
         # now saves the real day under a new ID, so the broken copy goes.
         title = str(row.get("title") or "").strip()
         if title and str(row.get("date") or "").strip() == title and not refreshed:
+            old_ids.append(rid)
+            continue
+        # Registrar rows saved before Dec 28 2026 ran two events of one day together
+        # ("Last Day Of ClassesDeadline For Complete Term Withdrawals"); each is now
+        # saved on its own, so the joined copy goes once no run re-saves it.
+        if row.get("source") == "UMBC Registrar" and _JOINED_TITLE.search(title) and not refreshed:
             old_ids.append(rid)
             continue
         day = extract_calendar_date(str(row.get("date") or ""), today=today)
