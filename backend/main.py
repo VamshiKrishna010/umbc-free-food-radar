@@ -266,49 +266,21 @@ def get_event_id(ev: dict) -> str:
     return link
 
 
-def normalize_event_id(link: str, title: str = "", date: str = "") -> str:
-    """Normalize event ID using title+date fingerprint hash or numeric ID."""
-    if title:
-        return f"ev_{compute_event_fingerprint_hash(title, date)}"
-    if not link:
-        return ""
-    cleaned = re.sub(r"^https?://my3\.my\.umbc\.edu", "https://my.umbc.edu", link.strip()).rstrip("/")
-    nid = extract_numeric_event_id(cleaned)
-    if nid:
-        return f"umbc:{nid}"
-    return cleaned
+def _load_rows(columns: str) -> List[Dict[str, Any]]:
+    """Every row of the events table, 1000 at a time (Supabase's most per request).
 
-
-def load_seen_ids() -> Set[str]:
-    if supabase is None:
-        return set()
-    seen = set()
-    page_size = 1000
-    start = 0
-    try:
-        while True:
-            response = supabase.table("events").select("id").range(start, start + page_size - 1).execute()
-            rows = cast(List[Dict[str, Any]], response.data or [])
-            for r in rows:
-                if r.get("id"):
-                    seen.add(str(r["id"]))
-            if len(rows) < page_size:
-                break
-            start += page_size
-    except Exception as e:
-        print(f"Error loading seen IDs: {e}")
-    return seen
-
-
-def load_existing_events() -> List[Dict[str, Any]]:
+    Ordered by id so the pages don't overlap or skip rows: without an order,
+    Postgres may return the rows in a different order for each page.
+    """
     if supabase is None:
         return []
-    all_rows = []
+    all_rows: List[Dict[str, Any]] = []
     page_size = 1000
     start = 0
     try:
         while True:
-            response = supabase.table("events").select("*").range(start, start + page_size - 1).execute()
+            response = (supabase.table("events").select(columns).order("id")
+                        .range(start, start + page_size - 1).execute())
             rows = cast(List[Dict[str, Any]], response.data or [])
             all_rows.extend(rows)
             if len(rows) < page_size:
@@ -317,6 +289,32 @@ def load_existing_events() -> List[Dict[str, Any]]:
     except Exception as e:
         print(f"Error loading events: {e}")
     return all_rows
+
+
+def load_seen_ids() -> Set[str]:
+    return {str(r["id"]) for r in _load_rows("id") if r.get("id")}
+
+
+def load_existing_events() -> List[Dict[str, Any]]:
+    return _load_rows("*")
+
+
+def _delete_ids(ids: List[str], tag: str) -> None:
+    """Delete rows by id, 100 per request, one by one if a batch is refused."""
+    if supabase is None:
+        return
+    batch_size = 100
+    for i in range(0, len(ids), batch_size):
+        batch = ids[i : i + batch_size]
+        try:
+            supabase.table("events").delete().in_("id", batch).execute()
+        except Exception as e:
+            print(f"  [{tag}] Batch delete failed, falling back to single delete: {e}")
+            for rid in batch:
+                try:
+                    supabase.table("events").delete().eq("id", rid).execute()
+                except Exception as row_e:
+                    print(f"  [{tag}] Failed to delete {rid}: {row_e}")
 
 
 _PLACEHOLDER_TITLES = {
@@ -367,6 +365,27 @@ def is_when_only(title: str) -> bool:
     return bool(_WHEN_ONLY_RE.match((title or "").strip()))
 
 
+def _cluster_key(key_aliases: Dict[str, str], title: str, date: str, nid: str) -> tuple:
+    """The key of the group an event belongs to, and whether that group is new.
+
+    Two events are one when they share UMBC's numeric event id or their
+    title+date fingerprint. key_aliases remembers both for each group.
+    """
+    h = compute_event_fingerprint_hash(title, date)
+    canon_key = None
+    if nid and f"num:{nid}" in key_aliases:
+        canon_key = key_aliases[f"num:{nid}"]
+    elif f"hash:{h}" in key_aliases:
+        canon_key = key_aliases[f"hash:{h}"]
+    if canon_key:
+        return canon_key, False
+    canon_key = f"ev_{h}"
+    if nid:
+        key_aliases[f"num:{nid}"] = canon_key
+    key_aliases[f"hash:{h}"] = canon_key
+    return canon_key, True
+
+
 def _dedupe_events(events_list: list) -> list:
     """Automatic cross-website deduplication using title+date fingerprint hashes
     and UMBC numeric event IDs. Merges metadata (food keywords, descriptions, links).
@@ -377,22 +396,10 @@ def _dedupe_events(events_list: list) -> list:
     for ev in events_list:
         raw_link = ev.get("link") or ev.get("id", "")
         clean_link = re.sub(r"^https?://my3\.my\.umbc\.edu", "https://my.umbc.edu", str(raw_link).strip())
-        h = compute_event_fingerprint_hash(ev.get("title", ""), ev.get("date", ""))
         nid = extract_numeric_event_id(clean_link)
+        canon_key, is_new = _cluster_key(key_aliases, ev.get("title", ""), ev.get("date", ""), nid)
 
-        # Look up if either the numeric ID or the title+date hash was already seen
-        canon_key = None
-        if nid and f"num:{nid}" in key_aliases:
-            canon_key = key_aliases[f"num:{nid}"]
-        elif f"hash:{h}" in key_aliases:
-            canon_key = key_aliases[f"hash:{h}"]
-
-        if not canon_key:
-            canon_key = f"ev_{h}"
-            if nid:
-                key_aliases[f"num:{nid}"] = canon_key
-            key_aliases[f"hash:{h}"] = canon_key
-
+        if is_new:
             ev_copy = dict(ev)
             ev_copy["id"] = canon_key
             ev_copy["link"] = clean_link
@@ -422,74 +429,43 @@ def _dedupe_events(events_list: list) -> list:
     return unique
 
 
-def _cleanup_stale_duplicates():
-    """Remove old / duplicate Supabase rows across different feeds using hash fingerprints and numeric IDs."""
-    if supabase is None:
-        return
-    rows = load_existing_events()
-    if not rows:
-        return
-
+def _stale_duplicate_ids(rows: List[Dict[str, Any]]) -> List[str]:
+    """IDs of Supabase rows that repeat another row's event (same UMBC numeric id
+    or same title+date), keeping the best copy of each."""
     clusters: Dict[str, List[Dict[str, Any]]] = {}
     key_aliases: Dict[str, str] = {}
-    stale_ids: Set[str] = set()
-
     for row in rows:
         rid = str(row.get("id", ""))
-        link = str(row.get("link", ""))
-        title = str(row.get("title", ""))
-        date = str(row.get("date", ""))
-
-        h = compute_event_fingerprint_hash(title, date)
-        nid = extract_numeric_event_id(rid) or extract_numeric_event_id(link)
-
-        canon_key = None
-        if nid and f"num:{nid}" in key_aliases:
-            canon_key = key_aliases[f"num:{nid}"]
-        elif f"hash:{h}" in key_aliases:
-            canon_key = key_aliases[f"hash:{h}"]
-
-        if not canon_key:
-            canon_key = f"ev_{h}"
-            if nid:
-                key_aliases[f"num:{nid}"] = canon_key
-            key_aliases[f"hash:{h}"] = canon_key
-
+        nid = extract_numeric_event_id(rid) or extract_numeric_event_id(str(row.get("link", "")))
+        canon_key, _ = _cluster_key(key_aliases, str(row.get("title", "")), str(row.get("date", "")), nid)
         clusters.setdefault(canon_key, []).append(row)
 
-    for canon_key, cluster in clusters.items():
-        if len(cluster) > 1:
-            def score(x: Dict[str, Any]):
-                x_id = str(x.get("id", ""))
-                return (
-                    1 if x.get("category") == CATEGORY_FOOD_EVENT else 0,
-                    1 if x_id.startswith("ev_") else 0,
-                    0 if "my3." in x_id else 1,
-                    len(str(x.get("description", ""))),
-                    str(x.get("updated_at") or x.get("created_at") or "")
-                )
-            sorted_cluster = sorted(cluster, key=score, reverse=True)
-            for discard in sorted_cluster[1:]:
-                stale_ids.add(str(discard.get("id", "")))
+    def score(x: Dict[str, Any]):
+        x_id = str(x.get("id", ""))
+        return (
+            1 if x.get("category") == CATEGORY_FOOD_EVENT else 0,
+            1 if x_id.startswith("ev_") else 0,
+            0 if "my3." in x_id else 1,
+            len(str(x.get("description", ""))),
+            str(x.get("updated_at") or x.get("created_at") or "")
+        )
 
+    stale_ids: Set[str] = set()
+    for cluster in clusters.values():
+        if len(cluster) > 1:
+            for discard in sorted(cluster, key=score, reverse=True)[1:]:
+                stale_ids.add(str(discard.get("id", "")))
+    return list(stale_ids)
+
+
+def _cleanup_stale_duplicates(rows: List[Dict[str, Any]]) -> None:
+    """Remove old / duplicate Supabase rows across different feeds using hash fingerprints and numeric IDs."""
+    stale_ids = _stale_duplicate_ids(rows)
     if not stale_ids:
         print("  [CLEANUP] No stale duplicates found in Supabase.")
         return
-
     print(f"  [CLEANUP] Removing {len(stale_ids)} stale duplicate row(s) from Supabase...")
-    stale_list = list(stale_ids)
-    batch_size = 100
-    for i in range(0, len(stale_list), batch_size):
-        batch = stale_list[i : i + batch_size]
-        try:
-            supabase.table("events").delete().in_("id", batch).execute()
-        except Exception as e:
-            print(f"  [CLEANUP] Batch delete failed, falling back to single delete: {e}")
-            for sid in batch:
-                try:
-                    supabase.table("events").delete().eq("id", sid).execute()
-                except Exception as row_e:
-                    print(f"  [CLEANUP] Failed to delete {sid}: {row_e}")
+    _delete_ids(stale_ids, "CLEANUP")
 
 
 # Rows whose day is more than this many days past, and that no source listed in
@@ -572,29 +548,15 @@ def _old_event_ids(rows: List[Dict[str, Any]], run_started: datetime, today: Opt
     return old_ids
 
 
-def _prune_old_events(run_started: datetime):
+def _prune_old_events(rows: List[Dict[str, Any]], run_started: datetime) -> None:
     """Delete events that ended more than PRUNE_AFTER_DAYS ago."""
-    if supabase is None:
-        return
-    rows = load_existing_events()
     old_ids = _old_event_ids(rows, run_started)
     if not old_ids:
         print("  [PRUNE] No old events to remove.")
         return
     print(f"  [PRUNE] Removing {len(old_ids)} event(s) dated more than {PRUNE_AFTER_DAYS} days ago,"
           f" undated ones no source has listed for {UNDATED_STALE_DAYS} days, or Library class sessions...")
-    batch_size = 100
-    for i in range(0, len(old_ids), batch_size):
-        batch = old_ids[i : i + batch_size]
-        try:
-            supabase.table("events").delete().in_("id", batch).execute()
-        except Exception as e:
-            print(f"  [PRUNE] Batch delete failed, falling back to single delete: {e}")
-            for oid in batch:
-                try:
-                    supabase.table("events").delete().eq("id", oid).execute()
-                except Exception as row_e:
-                    print(f"  [PRUNE] Failed to delete {oid}: {row_e}")
+    _delete_ids(old_ids, "PRUNE")
 
 
 def save_events(events_list: list):
@@ -644,8 +606,12 @@ def save_events(events_list: list):
 
     if skipped:
         print(f"  Skipped {skipped} invalid/placeholder events")
-    _cleanup_stale_duplicates()
-    _prune_old_events(run_started)
+    # One read of the table serves both clean-ups. A row the first one deletes
+    # may be picked again by the second; deleting it twice does nothing.
+    rows = load_existing_events()
+    if rows:
+        _cleanup_stale_duplicates(rows)
+        _prune_old_events(rows, run_started)
 
 
 def main():

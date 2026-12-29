@@ -117,10 +117,71 @@ class EventIdTest(unittest.TestCase):
     def test_untitled_event_falls_back_to_numeric_id_or_link(self):
         self.assertEqual(main.get_event_id({"link": "https://my.umbc.edu/events/12345"}), "umbc:12345")
         self.assertEqual(main.get_event_id({"link": "https://x.test/a"}), "https://x.test/a")
-        self.assertEqual(main.normalize_event_id("https://my3.my.umbc.edu/groups/x/"), "https://my.umbc.edu/groups/x")
+
+
+class FakeTable:
+    """Just enough of supabase-py's query builder for the load and delete helpers."""
+
+    def __init__(self, rows, log):
+        self.rows, self.log, self.ops = rows, log, []
+
+    def __getattr__(self, name):
+        def step(*args):
+            self.ops.append((name, args))
+            return self
+        return step
+
+    def execute(self):
+        self.log.append(self.ops)
+        ops = dict(self.ops)
+        if "range" in ops:
+            start, end = ops["range"]
+            ordered = sorted(self.rows, key=lambda r: r["id"]) if "order" in ops else self.rows
+            return types.SimpleNamespace(data=ordered[start:end + 1])
+        if "in_" in ops and len(ops["in_"][1]) > 2:
+            raise RuntimeError("batch refused")
+        return types.SimpleNamespace(data=[])
+
+
+class SupabaseHelpersTest(unittest.TestCase):
+    def setUp(self):
+        self.log = []
+        rows = [{"id": f"ev_{i:04d}"} for i in range(2500, 0, -1)]
+        main.supabase = types.SimpleNamespace(table=lambda name: FakeTable(rows, self.log))
+
+    def tearDown(self):
+        main.supabase = None
+
+    def test_every_row_is_read_once_in_id_order(self):
+        ids = [r["id"] for r in main.load_existing_events()]
+        self.assertEqual(len(ids), 2500)
+        self.assertEqual(ids, sorted(set(ids)))
+        self.assertEqual(len(self.log), 3)
+        self.assertEqual(main.load_seen_ids(), set(ids))
+
+    def test_a_refused_batch_is_deleted_row_by_row(self):
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):
+            main._delete_ids(["a", "b", "c"], "TEST")
+        deletes = [dict(ops) for ops in self.log]
+        self.assertEqual([d.get("in_") for d in deletes][0], ("id", ["a", "b", "c"]))
+        self.assertEqual([d["eq"][1] for d in deletes[1:]], ["a", "b", "c"])
 
 
 class DedupeTest(unittest.TestCase):
+    def test_stale_copies_in_the_table_are_picked_and_the_best_kept(self):
+        rows = [
+            {"id": "umbc:77", "link": "https://my.umbc.edu/events/77", "title": "Pizza Night",
+             "date": "Oct 15", "description": "short", "category": "campus_event"},
+            {"id": "ev_x", "link": "https://my.umbc.edu/events/77", "title": "Pizza Night!",
+             "date": "Oct 15 6 PM", "description": "a longer one", "category": "food_event"},
+            {"id": "ev_y", "link": "https://seb.umbc.edu/events/event/9", "title": "Other",
+             "date": "Oct 15", "description": ""},
+        ]
+        self.assertEqual(main._stale_duplicate_ids(rows), ["umbc:77"])
+        self.assertEqual(main._stale_duplicate_ids(rows[2:]), [])
+
     def test_merges_copies_and_keeps_the_best_details(self):
         events = [
             {"title": "Pizza Night", "date": "Oct 15", "link": "https://my3.my.umbc.edu/events/7",
