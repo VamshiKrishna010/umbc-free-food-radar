@@ -412,6 +412,29 @@ Today the API (`api/events.js`) only reads the Supabase table and hands every ro
 - **Not checked:** the whole live list (the reader stops at about 120,000 characters, so a third to a half is unseen), myUMBC's and Eventbrite's pages themselves (blocked from the cloud box; the card fix is built from the log), and a real phone.
 - **Couldn't confirm:** whether the Dec 25 multi-day fix shows on real rows. No `multi_day` event was in the part of the list I could read.
 
+## 2026-12-28
+
+### Fixed: "4:00 PM-5:30 PM" dates went to 2001 or came out hours late (new bug 42)
+- **Found by:** reading the live `/api/events`. "Build to Heal: Transforming Spaces to Prevent Violence and Promote Health" (UMBC Events, Tuesday Dec 8) had its start on Dec 9, **2001**, at 9:30 PM.
+- **Bug:** `parseEventDate` handed any text with a dash to JavaScript's `Date()`. `Date()` reads "PM-5:30" as a time zone of -5:30 and a date with no year as 2001. So a time range written with no spaces ("4:00 PM-5:30 PM", "4:30-5:30 PM") moved the event hours later, and without a year it landed in 2001 (never shown).
+- **Fix** (`api/_lib/events-core.js`): only machine dates ("2026-12-12 18:00", "12-01-2026", "Sat, 12 Dec 2026 18:00:00 -0500") go to `Date()`. Everything else goes to the month-name reader, which reads the range right.
+
+### Fixed: UMBC Tickets games titled "GET TICKETS" (new bug 43)
+- **Found by:** the live list. Two basketball games (Coppin State on Dec 29, UMass Lowell on Jan 23) were titled "GET TICKETS", at midnight, with no place. They're from before the scraper stopped saving button text, and the Tickets source finds 0 now, so no run replaces them.
+- **Fix:** `repairTitle` reads the name, place and time from the saved card text ("Men's Basketball vs. Coppin State", Chesapeake Employers Insurance Arena, 6:00 PM). Only cards from Retriever Athletics are read, since the name and organizer run together in that text.
+
+### Fixed: Registrar days with two events were one joined title (new bug 44)
+- **Found by:** the live list: "Last Day Of ClassesDeadline For Complete Term Withdrawals", "First Day Of ClassesLate Registration Begins", and a four-in-one for Jan 4. Descriptions had joined words too ("Registrationis").
+- **Bug:** the Registrar's table puts two events in one cell split by `<br>`, and `get_text(strip=True)` ran them together, also dropping the space around links.
+- **Fix** (`registrar_scraper.py`): each line of the cell is its own event, with its own details line when there's one per event. The joined rows are removed by the prune once no run re-saves them (`main.py`).
+
+### Looked at: Biology finds 0 (bug 41)
+- The page's markup (seen in a saved copy from Oct 22) still uses the event links the scraper looks for; that copy listed only October and November seminars. So 0 is most likely an empty list over the break. Check again when spring seminars are posted.
+
+### How I checked
+- `npm test`: 46 web tests and 85 scraper tests pass (2 web and 2 scraper tests new, each failing on the old code). Date tests pass with the server in UTC, India and LA zones.
+- **Not checked:** the live site after the push (the fixed rows show once the deploy is live; the Registrar split and prune need the next scrape), and a real phone.
+
 ## Backlog (ranked, Dec 11 2026 review)
 
 Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first, then features, each roughly in the order I'd do them. Size: tiny (minutes), small (one run), medium (a run or two), large (several runs).
@@ -478,7 +501,17 @@ Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first
 
 40. **Some Eventbrite events have no date** ("Ravens Rooftop NYE Party", "The Bygone Ball" show as ongoing). Probably the same card change as 39. Small.
 
-41. **Biology finds 0 events** every run since at least Dec 21 (biology.umbc.edu/seminars-events/). Could be the break, or the page moved. Small.
+41. **Probably empty for the break (Dec 28).** Biology finds 0 events every run since at least Dec 21 (biology.umbc.edu/seminars-events/). Could be the break, or the page moved. Small.
+
+42. **Done Dec 28.** ~~"4:00 PM-5:30 PM" dates read as 2001 or hours late.~~
+43. **Done Dec 28.** ~~UMBC Tickets games titled "GET TICKETS".~~
+44. **Done Dec 28.** ~~Registrar days with two events saved as one joined title.~~
+
+45. **Other scrapers run words together.** Several use `get_text(strip=True)`, which drops the spaces between pieces of text. Patch's "Charm City Countdown NYE 2026/2027 ... GalaDEC319:00 PMHilton..." title is one. Small each.
+
+46. **Canceled events still show.** "Emiri Ohki Senior Flute Recital" (Dec 13) says "Canceled" in its description. Could tag or hide events whose title or description says canceled. Small.
+
+**Next up (Dec 28):** 45 (Patch's joined titles aside, which wait on 29), 46, then 39 and 40 (add a log line first), 25 and 21. Still waiting on you: 29 (Patch), 23 (new Discord webhook), 3 (Discord invite link).
 
 **Next up (Dec 27):** 39 and 40 (add a log line first), 41, then 25 and 21. Still waiting on you: 29 (Patch), 23 (new Discord webhook), 3 (Discord invite link).
 
