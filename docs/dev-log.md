@@ -435,6 +435,42 @@ Today the API (`api/events.js`) only reads the Supabase table and hands every ro
 - `npm test`: 46 web tests and 85 scraper tests pass (2 web and 2 scraper tests new, each failing on the old code). Date tests pass with the server in UTC, India and LA zones.
 - **Not checked:** the live site after the push (the fixed rows show once the deploy is live; the Registrar split and prune need the next scrape), and a real phone.
 
+## 2026-12-29 (review of every dev-run push)
+
+Read every commit since Dec 8 and the current API, page, middleware, scraper and workflows; re-ran the date reader on a batch of tricky dates; rendered all four tabs in jsdom with a hostile row (HTML in the title, a `javascript:` link): nothing ran and no `javascript:` link was drawn.
+
+### Fixed: the scraper could skip or repeat rows when it read the table
+- **Bug:** `load_seen_ids` and `load_existing_events` paged through Supabase 1000 rows at a time with no order, and Postgres may hand back rows in a different order for each page. With more than 1000 rows, some rows could be read twice and others missed: a missed id could send a second Discord alert, and a missed row escaped the duplicate clean-up and the prune.
+- **Change:** one `_load_rows` helper, ordered by id, for both. The duplicate clean-up and the prune now share one read of the table instead of two (one less full read per run).
+
+### Fixed: dates that don't exist rolled into the next month
+- **Bug:** "Jan 32", "Feb 30, 2027", "13/45/2026" and "2026-02-30" became Feb 1, Mar 2, Feb 14 2027 and Mar 2: a made-up day was shown as real.
+- **Change:** `isRealDay` in `api/_lib/events-core.js`; such text is now "no date" (shown with its text, like "TBA"). A range with a made-up end day keeps its start.
+
+### Fixed: Saved deadlines counted down on their own
+- **Bug:** the Saved tab drew deadlines with its own copy of the row, which showed "-7 days" for a past one, "0 days" for today, "1 days", and no "Now" for a break that has started.
+- **Change:** one `renderDeadlineRow` and `countdownParts` used by the Deadlines tab, Saved and the side rail.
+
+### Security
+- **Discord webhook URL kept out of the public Actions log:** `requests` puts the full URL in its error text, and the webhook URL is the secret. The notifier now prints only the error type or HTTP status. GitHub usually hides a secret's exact text in logs, but this no longer depends on that. Alerts also set `allowed_mentions` to none, so scraped text can never ping `@everyone`.
+- **API:** Supabase's own status (401, 404, 503) is no longer passed to the browser (it's a plain 502 now); each Supabase request gives up after 8 seconds; an `?id=` longer than 2048 characters is refused before Supabase is asked; `?id=a&id=b` uses the first.
+- **Scraper packages pinned:** `backend/constraints.txt` holds the exact versions today's run installed, and the workflow installs with it, so a new (or hijacked) release can't reach the job that holds the Supabase service key. Raise a version there to update.
+- **Checked and fine:** every scraped field on the page goes through `esc()`, links through `safeHttpUrl`; the `?id=` value is quoted for Supabase's filter; no secret is in the code; workflows have read-only permissions and pinned actions; `npm audit` finds nothing.
+
+### Rate limits
+- **The 600/min limit is per server copy:** the counts live in each middleware copy's memory, so Vercel's several copies (and fresh ones after a quiet spell) each count on their own. It stops one address hammering one copy, not a hard cap. A real cap needs a Vercel Firewall rate-limit rule or a shared store (feature 7). The 429 answer now carries the same CORS header as the API.
+- **Scraper is gentler on UMBC sites:** detail pages were fetched back to back; `get_soup` now keeps 0.5 s between requests to the same site, and a Localist list no longer fetches the detail page of an event an earlier page already listed.
+
+### Removed duplicate code
+- SEB, Campus Life, Student Affairs, Biology and Math/Stat were five copies of one paged Localist reader; they now share `LocalistListScraper` in `base_scraper.py` and each names only its URL, link pattern and source.
+- `main.py`: one row loader, one batch delete (with the row-by-row fallback), one grouping rule for the run's dedupe and the table clean-up; removed `normalize_event_id`, which nothing used.
+- `script.js`: the top and bottom nav share one button; deadline rows and countdowns share one function.
+- In the scrapers, `main.py` and `script.js`: about 430 lines out, 260 in (with the new request spacing), 174 fewer in all.
+
+### Still for you
+- **Supabase:** a publishable (anon) key and the project URL were in `frontend/script.js` in Feb 2026, so they are in the public history. Check in Supabase that Row Level Security is on for `events` and anon can only read (as in `backend/database/supabase_migration.sql`). Rotating that key is optional; if you do, update `SUPABASE_ANON_KEY` in Vercel.
+- **Inline click handlers:** the page uses `onclick="..."`, so the CSP must allow `'unsafe-inline'` scripts and gives no backup if an escape is ever missed. Moving to one delegated click listener would let the CSP drop it. Medium.
+
 ## Backlog (ranked, Dec 11 2026 review)
 
 Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first, then features, each roughly in the order I'd do them. Size: tiny (minutes), small (one run), medium (a run or two), large (several runs).
