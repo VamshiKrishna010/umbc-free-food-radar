@@ -73,14 +73,44 @@ test('?id= returns that one event, processed too', async () => {
   assert.equal(res.body[0].start, '2026-12-18T23:00:00Z');
 });
 
-test('a Supabase error is passed on and not cached', async () => {
+test('a Supabase error becomes a 502 that is not cached and does not echo its status', async () => {
   const real = globalThis.fetch;
-  globalThis.fetch = async () => new Response('nope', { status: 503 });
+  globalThis.fetch = async () => new Response('nope', { status: 401 });
   try {
-    const res = await call();
-    assert.equal(res.statusCode, 503);
-    assert.match(res.headers['cache-control'], /no-store/);
+    for (const query of [{}, { id: 'a' }]) {
+      const res = await call(query);
+      assert.equal(res.statusCode, 502);
+      assert.deepEqual(res.body, { error: 'Upstream error' });
+      assert.match(res.headers['cache-control'], /no-store/);
+    }
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test('a stuck Supabase request is given up, not waited on forever', async () => {
+  const real = globalThis.fetch;
+  let signal;
+  globalThis.fetch = async (url, opts) => { signal = opts.signal; throw new DOMException('timed out', 'TimeoutError'); };
+  try {
+    const res = await call();
+    assert.ok(signal instanceof AbortSignal);
+    assert.equal(res.statusCode, 502);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('a very long ?id= is refused before Supabase is asked', async () => {
+  calls.length = 0;
+  const res = await call({ id: 'x'.repeat(3000) });
+  assert.equal(res.statusCode, 400);
+  assert.equal(calls.length, 0);
+});
+
+test('?id= given twice uses the first', async () => {
+  calls.length = 0;
+  const res = await call({ id: ['a', 'b'] });
+  assert.equal(res.statusCode, 200);
+  assert.match(decodeURIComponent(calls[0]), /link\.eq\."a",id\.eq\."a"/);
 });

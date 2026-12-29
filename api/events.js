@@ -28,6 +28,18 @@ const CDN_CACHE_HEADERS = {
 
 const PAGE_SIZE = 1000;
 const MAX_PAGES = 20;
+// Ids are short hashes, and old links are web addresses; nothing real is longer.
+const MAX_ID_LENGTH = 2048;
+// A stuck Supabase request is given up after this long, instead of holding the
+// function open until Vercel stops it.
+const UPSTREAM_TIMEOUT_MS = 8000;
+
+// Supabase's own status (401, 404, 503, ...) is not passed on: it says nothing
+// the page can use, and a 401 would tell anyone the key is wrong.
+function upstreamError(res) {
+  applyHeaders(res, NO_STORE_HEADERS);
+  return res.status(502).json({ error: "Upstream error" });
+}
 
 function applyHeaders(res, headers) {
   for (const [key, value] of Object.entries(headers)) {
@@ -53,7 +65,11 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { id } = req.query;
+    const id = Array.isArray(req.query.id) ? req.query.id[0] : req.query.id;
+    if (id != null && String(id).length > MAX_ID_LENGTH) {
+      applyHeaders(res, NO_STORE_HEADERS);
+      return res.status(400).json({ error: "id too long" });
+    }
     const headers = {
       apikey: SUPABASE_KEY,
       Authorization: `Bearer ${SUPABASE_KEY}`,
@@ -66,13 +82,8 @@ export default async function handler(req, res) {
       const quoted = `"${String(id).replace(/["\\]/g, "\\$&")}"`;
       const filter = `(link.eq.${quoted},id.eq.${quoted})`;
       const url = `${SUPABASE_URL}/rest/v1/events?or=${encodeURIComponent(filter)}&limit=1`;
-      const response = await fetch(url, { headers });
-      if (!response.ok) {
-        applyHeaders(res, NO_STORE_HEADERS);
-        return res
-          .status(response.status)
-          .json({ error: "Upstream error", status: response.status });
-      }
+      const response = await fetch(url, { headers, signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
+      if (!response.ok) return upstreamError(res);
       data = await response.json();
     } else {
       // Supabase returns at most 1000 rows per request by default, so page
@@ -83,13 +94,9 @@ export default async function handler(req, res) {
         const url = `${SUPABASE_URL}/rest/v1/events?select=*&order=id.asc&limit=${PAGE_SIZE}&offset=${offset}`;
         const response = await fetch(url, {
           headers: { ...headers, Prefer: "count=exact" },
+          signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
         });
-        if (!response.ok) {
-          applyHeaders(res, NO_STORE_HEADERS);
-          return res
-            .status(response.status)
-            .json({ error: "Upstream error", status: response.status });
-        }
+        if (!response.ok) return upstreamError(res);
         const rows = await response.json();
         // Content-Range looks like "0-999/2345"; the part after "/" is the row count.
         const total = parseInt(

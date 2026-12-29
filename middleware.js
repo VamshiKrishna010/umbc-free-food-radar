@@ -12,6 +12,10 @@ const LIMITS = {
   other: 60,
 };
 
+// These counts live in memory, so each running copy of the middleware (Vercel
+// starts several, in different regions, and new ones after a quiet spell) keeps
+// its own. The limit stops one busy address from hammering a single copy; it is
+// not a hard cap across all of Vercel.
 const ipHits = new Map();
 
 function cleanup() {
@@ -79,6 +83,8 @@ export default function middleware(request) {
       headers: {
         "Content-Type": "application/json",
         "Cache-Control": "no-store",
+        // Same as the API's answers, so a page on another site sees the 429.
+        "Access-Control-Allow-Origin": "*",
         "Retry-After": String(
           Math.ceil((entry.windowStart + RATE_LIMIT_WINDOW_MS - now) / 1000)
         ),

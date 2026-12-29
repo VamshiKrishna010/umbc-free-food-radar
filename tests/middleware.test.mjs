@@ -26,6 +26,7 @@ test('the plain event list allows a campus-sized crowd on one address', async ()
   const blocked = mw(req('/api/events'));
   assert.equal(blocked.status, 429);
   assert.equal(blocked.headers.get('cache-control'), 'no-store');
+  assert.equal(blocked.headers.get('access-control-allow-origin'), '*');
   assert.ok(Number(blocked.headers.get('retry-after')) > 0);
   // Another address has its own count.
   assert.equal(mw(req('/api/events', '10.0.0.2')), undefined);
