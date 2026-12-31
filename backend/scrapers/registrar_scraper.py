@@ -145,7 +145,7 @@ class RegistrarScraper(BaseScraper):
         if not events:
             list_items = soup.find_all(['li', 'p'])
             for li in list_items:
-                text = li.get_text(strip=True)
+                text = BaseScraper.text_of(li)
                 date_match = re.search(r'(\d{1,2}/\d{1,2}/\d{2,4})(?:\s*[–-]\s*(\d{1,2}/\d{1,2}/\d{2,4}))?\s*:\s*(.+)', text, re.I)
                 if date_match:
                     start = date_match.group(1)

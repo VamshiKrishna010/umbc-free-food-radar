@@ -63,7 +63,7 @@ class DepartmentSeminarScraper(BaseScraper):
             link = href if href.startswith("http") else source["base"] + href
             if link in seen_links:
                 continue
-            title = a.get_text(strip=True)[:200]
+            title = BaseScraper.text_of(a)[:200]
             if not title or len(title) < 5:
                 continue
             if title.lower() in ("read more", "view details", "more", "here", "click here"):
@@ -75,14 +75,14 @@ class DepartmentSeminarScraper(BaseScraper):
 
             container = a.find_parent(["article", "div", "li", "section"])
             title_el = container.find(["h2", "h3"]) if container else None
-            title = title_el.get_text(strip=True) if title_el else title
+            title = BaseScraper.text_of(title_el) if title_el else title
 
             if localist_re.search(link):
                 ev = self.scrape_localist_detail(link, title, source=source["name"])
                 events.append(ev)
             else:
                 desc_el = container.find("p") if container else None
-                desc = desc_el.get_text(strip=True)[:400] if desc_el else ""
+                desc = BaseScraper.text_of(desc_el)[:400] if desc_el else ""
                 date_text = self._extract_date(container) if container else ""
                 events.append({
                     "title": title,
@@ -95,7 +95,7 @@ class DepartmentSeminarScraper(BaseScraper):
         # Strategy 2: headings with nearby date context (when no pattern links found)
         if not events:
             for heading in soup.find_all(["h2", "h3", "h4"]):
-                title = heading.get_text(strip=True)[:200]
+                title = BaseScraper.text_of(heading)[:200]
                 if not title or len(title) < 5 or title in seen_titles:
                     continue
                 if any(skip in title.lower() for skip in ["menu", "search", "navigation", "footer", "sidebar"]):

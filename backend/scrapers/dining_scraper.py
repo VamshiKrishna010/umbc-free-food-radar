@@ -35,13 +35,13 @@ class DiningScraper(BaseScraper):
             link = href if href.startswith("http") else self.BASE_URL + href
             if link in seen:
                 continue
-            title = a.get_text(strip=True)[:200]
+            title = BaseScraper.text_of(a)[:200]
             if not title or len(title) < 3:
                 continue
             seen.add(link)
             container = a.find_parent(["div", "section", "article", "li"])
             desc_el = container.find("p") if container else None
-            desc = desc_el.get_text(strip=True)[:400] if desc_el else ""
+            desc = BaseScraper.text_of(desc_el)[:400] if desc_el else ""
             date_text = self._extract_date(container) if container else ""
             events.append({
                 "title": title,

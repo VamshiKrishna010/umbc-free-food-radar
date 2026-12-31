@@ -32,7 +32,7 @@ class TicketsScraper(BaseScraper):
                 container = a.find_parent(["div", "li", "article"])
                 if not container:
                     container = a
-                title = a.get_text(strip=True)
+                title = BaseScraper.text_of(a)
                 if not title or len(title) < 3:
                     continue
                 date_str = self._extract_date(container)
@@ -43,7 +43,7 @@ class TicketsScraper(BaseScraper):
                 desc = ""
                 parent = container.find_parent()
                 if parent:
-                    desc = parent.get_text(strip=True)[:300]
+                    desc = BaseScraper.text_of(parent)[:300]
                 events.append({
                     "title": title[:200],
                     "date": date_str or "TBA",

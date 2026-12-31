@@ -26,7 +26,7 @@ class BaltimoreMagScraper(BaseScraper):
                 continue
                 
             title_tag = article.find(["h2", "h3", "h4"])
-            title = title_tag.get_text(strip=True) if title_tag else a_tag.get_text(strip=True)
+            title = BaseScraper.text_of(title_tag) if title_tag else BaseScraper.text_of(a_tag)
             
             if len(title) < 4 or href in seen_links:
                 continue

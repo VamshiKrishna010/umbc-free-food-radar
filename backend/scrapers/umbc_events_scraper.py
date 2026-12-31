@@ -147,16 +147,16 @@ class UMBCEventsScraper(BaseScraper):
                     continue
 
                 title_elem = container.select_one("h2, h3, .tribe-events-calendar-list__event-title")
-                title = title_elem.get_text(strip=True) if title_elem else a.get_text(strip=True)
+                title = BaseScraper.text_of(title_elem) if title_elem else BaseScraper.text_of(a)
                 title = html.unescape(title).replace("\ufffd", "—").strip()
                 if not title or len(title) < 4:
                     continue
 
                 date_elem = container.select_one("time, .tribe-events-calendar-list__event-datetime, .tribe-event-date-start")
-                date_str = date_elem.get_text(strip=True) if date_elem else "TBA"
+                date_str = BaseScraper.text_of(date_elem) if date_elem else "TBA"
 
                 desc_elem = container.select_one("p, .tribe-events-calendar-list__event-description")
-                desc = desc_elem.get_text(strip=True) if desc_elem else ""
+                desc = BaseScraper.text_of(desc_elem) if desc_elem else ""
 
                 events.append({
                     "title": title[:200],

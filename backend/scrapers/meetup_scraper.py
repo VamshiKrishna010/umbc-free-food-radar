@@ -29,15 +29,15 @@ class MeetupScraper(BaseScraper):
             if card:
                 h3 = card.find("h3")
                 if h3:
-                    title = h3.get_text(strip=True)
+                    title = BaseScraper.text_of(h3)
                     
             if len(title) < 5 or title == "TBA":
                 # Maybe no inner h3, fallback to checking deep text
-                text_elements = [h.get_text(strip=True) for h in (card.find_all(["h2", "h3"]) if card else [])]
+                text_elements = [BaseScraper.text_of(h) for h in (card.find_all(["h2", "h3"]) if card else [])]
                 if text_elements:
                     title = text_elements[0]
                 else:
-                    text = a.get_text(strip=True)
+                    text = BaseScraper.text_of(a)
                     if len(text) > 5 and not "attendees" in text.lower():
                         title = text
 
@@ -51,7 +51,7 @@ class MeetupScraper(BaseScraper):
             date_text = "TBA"
             time_tag = card.find("time") if card else a.find("time")
             if time_tag:
-                date_text = time_tag.get_text(strip=True)
+                date_text = BaseScraper.text_of(time_tag)
             
             clean_link = href.split("?")[0]
 

@@ -75,7 +75,7 @@ class GradSchoolScraper(GoogleCalendarMixin, BaseScraper):
             link = href if href.startswith("http") else source["base"] + href
             if link in seen_links:
                 continue
-            title = a.get_text(strip=True)[:200]
+            title = BaseScraper.text_of(a)[:200]
             if not title or len(title) < 4 or title in seen_titles:
                 continue
             if title.lower() in ("read more", "learn more", "more", "here", "events"):
@@ -85,14 +85,14 @@ class GradSchoolScraper(GoogleCalendarMixin, BaseScraper):
 
             container = a.find_parent(["article", "div", "li", "section"])
             title_el = container.find(["h2", "h3"]) if container else None
-            title = title_el.get_text(strip=True) if title_el else title
+            title = BaseScraper.text_of(title_el) if title_el else title
 
             if localist_re.search(link):
                 ev = self.scrape_localist_detail(link, title, source=source["name"])
                 events.append(ev)
             else:
                 desc_el = container.find("p") if container else None
-                desc = desc_el.get_text(strip=True)[:400] if desc_el else ""
+                desc = BaseScraper.text_of(desc_el)[:400] if desc_el else ""
                 date_text = self._extract_date(container) if container else ""
                 events.append({
                     "title": title,
@@ -113,7 +113,7 @@ class GradSchoolScraper(GoogleCalendarMixin, BaseScraper):
 
                 container = a.find_parent(["article", "div", "li"])
                 title_el = container.find(["h2", "h3"]) if container else None
-                title = title_el.get_text(strip=True) if title_el else a.get_text(strip=True)[:200]
+                title = BaseScraper.text_of(title_el) if title_el else BaseScraper.text_of(a)[:200]
                 if not title or len(title) < 2:
                     continue
 

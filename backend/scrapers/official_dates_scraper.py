@@ -40,12 +40,12 @@ class OfficialDatesScraper(BaseScraper):
 
             container = a.find_parent(["article", "div", "li"])
             title_el = container.find(["h2", "h3", "h4"]) if container else None
-            title = title_el.get_text(strip=True) if title_el else a.get_text(strip=True)[:200]
+            title = BaseScraper.text_of(title_el) if title_el else BaseScraper.text_of(a)[:200]
             if not title or len(title) < 2:
                 continue
 
             desc_el = container.find("p") if container else None
-            desc = desc_el.get_text(strip=True)[:400] if desc_el else ""
+            desc = BaseScraper.text_of(desc_el)[:400] if desc_el else ""
 
             date_text = ""
             if container:

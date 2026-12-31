@@ -9,8 +9,31 @@ import requests
 from bs4 import BeautifulSoup
 from utils.food_detector import FoodDetector
 
+# Spaces that text_of adds between pieces but the page didn't mean.
+_SPACE_BEFORE = re.compile(r"\s+([,.;:!?%)\]}]|['\u2019]s\b)")
+_SPACE_AFTER = re.compile(r"([(\[{$])\s+")
+_ORDINAL = re.compile(r"(\d)\s+(st|nd|rd|th)\b")
+
+
 class BaseScraper(ABC):
     """Abstract base class for all campus event scrapers."""
+
+    @staticmethod
+    def text_of(el) -> str:
+        """An element's text with a space between its pieces.
+
+        get_text(strip=True) joins the text of each tag with nothing between, so a
+        card's "Gala", "DEC", "31" and "9:00 PM" came out as "GalaDEC319:00 PM".
+        Here every piece is kept apart by one space, runs of spaces become one, and
+        the spaces this would wrongly add before a comma, after "(" or "$", or
+        inside "4th" and "UMBC's", are taken out again.
+        """
+        if el is None:
+            return ""
+        text = " ".join(el.get_text(" ", strip=True).split())
+        text = _SPACE_BEFORE.sub(r"\1", text)
+        text = _SPACE_AFTER.sub(r"\1", text)
+        return _ORDINAL.sub(r"\1\2", text)
     
     def __init__(self, base_url: str):
         self.base_url = base_url
@@ -248,14 +271,14 @@ class BaseScraper(ABC):
 
         heading = soup.find("h1", class_="event-title") or soup.find("h1")
         if heading:
-            result["title"] = heading.get_text(strip=True) or fallback_title
+            result["title"] = BaseScraper.text_of(heading) or fallback_title
 
         date_text = ""
         location = ""
         description = ""
 
         for hdr in soup.find_all("p", class_="event-details-header"):
-            label = hdr.get_text(strip=True).lower()
+            label = BaseScraper.text_of(hdr).lower()
             value_p = hdr.find_next_sibling("p")
             if not value_p:
                 continue
@@ -350,7 +373,7 @@ class LocalistListScraper(BaseScraper):
             seen_links.add(link)
             container = a.find_parent(list(self.CONTAINER_TAGS))
             title_el = container.find(list(self.TITLE_TAGS)) if container else None
-            title = title_el.get_text(strip=True) if title_el else a.get_text(strip=True)[:self.TITLE_MAX]
+            title = BaseScraper.text_of(title_el) if title_el else BaseScraper.text_of(a)[:self.TITLE_MAX]
             if title and len(title) >= 2:
                 results.append((link, title))
         return results

@@ -53,7 +53,7 @@ class LibraryScraper(GoogleCalendarMixin, BaseScraper):
         for a in soup.find_all("a", href=re.compile(r"(library/events/\d+|my\.umbc\.edu/groups/library)")):
             href = a.get("href", "").lstrip("/")
             link = href if href.startswith("http") else "https://" + href
-            title = a.get_text(strip=True)[:200]
+            title = BaseScraper.text_of(a)[:200]
             if not title or len(title) < 2:
                 continue
 
@@ -89,7 +89,7 @@ class LibraryScraper(GoogleCalendarMixin, BaseScraper):
                     continue
                 href = a.get("href", "").lstrip("/")
                 link = href if href.startswith("http") else "https://" + href
-                title = h.get_text(strip=True)[:200]
+                title = BaseScraper.text_of(h)[:200]
                 if not title or len(title) < 2:
                     continue
                 parent = h.find_parent(["li", "div", "article"])

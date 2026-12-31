@@ -51,7 +51,7 @@ class SBSScraper(BaseScraper):
         current_term = "Term"
         for tag in soup.find_all(["h4", "h5", "h6", "table"]):
             if tag.name in ("h4", "h5", "h6"):
-                text = tag.get_text(strip=True)
+                text = BaseScraper.text_of(tag)
                 if text in ("Fall", "Winter", "Spring", "Summer"):
                     current_term = text
                 continue
@@ -60,7 +60,7 @@ class SBSScraper(BaseScraper):
                 cells = row.find_all(["th", "td"])
                 if len(cells) < 3:
                     continue
-                texts = [c.get_text(strip=True) for c in cells]
+                texts = [BaseScraper.text_of(c) for c in cells]
                 due_date = texts[2] if len(texts) > 2 else texts[0]
                 late_date = texts[3] if len(texts) > 3 else ""
                 key = f"{current_term}|{due_date}"

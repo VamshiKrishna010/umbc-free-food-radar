@@ -110,12 +110,12 @@ class EventbriteScraper(BaseScraper):
             if clean_link in seen_links:
                 continue
 
-            title = a.get_text(strip=True)
+            title = BaseScraper.text_of(a)
             if len(title) < 5 or BUTTON_TEXT.match(title):
                 # The picture or a button: the card's heading is the title.
                 parent = a.find_parent("div")
                 h3 = a.find(["h2", "h3"]) or (parent and parent.find(["h2", "h3"]))
-                title = h3.get_text(strip=True) if h3 else ""
+                title = BaseScraper.text_of(h3) if h3 else ""
 
             if len(title) < 5 or BUTTON_TEXT.match(title):
                 # Not marked as seen, so the card's title link can still be read.

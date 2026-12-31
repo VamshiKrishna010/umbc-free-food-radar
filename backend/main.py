@@ -365,6 +365,17 @@ def is_when_only(title: str) -> bool:
     return bool(_WHEN_ONLY_RE.match((title or "").strip()))
 
 
+def squashed_title_key(title: str, date: str) -> str:
+    """The title's letters and digits with no spaces at all, and the day.
+
+    Until Dec 31 2026 most scrapers ran words together ("GalaDEC31"); they now
+    keep the spaces, which gives the same event a new title and a new id. This
+    key is the same for both copies, so the clean-up keeps one of them.
+    """
+    squashed = re.sub(r"[^a-z0-9]+", "", (title or "").lower())
+    return f"sq:{squashed}||{extract_calendar_date(date)}" if squashed else ""
+
+
 def _cluster_key(key_aliases: Dict[str, str], title: str, date: str, nid: str) -> tuple:
     """The key of the group an event belongs to, and whether that group is new.
 
@@ -372,17 +383,22 @@ def _cluster_key(key_aliases: Dict[str, str], title: str, date: str, nid: str) -
     title+date fingerprint. key_aliases remembers both for each group.
     """
     h = compute_event_fingerprint_hash(title, date)
+    sq = squashed_title_key(title, date)
     canon_key = None
     if nid and f"num:{nid}" in key_aliases:
         canon_key = key_aliases[f"num:{nid}"]
     elif f"hash:{h}" in key_aliases:
         canon_key = key_aliases[f"hash:{h}"]
+    elif sq and sq in key_aliases:
+        canon_key = key_aliases[sq]
     if canon_key:
         return canon_key, False
     canon_key = f"ev_{h}"
     if nid:
         key_aliases[f"num:{nid}"] = canon_key
     key_aliases[f"hash:{h}"] = canon_key
+    if sq:
+        key_aliases[sq] = canon_key
     return canon_key, True
 
 
@@ -496,6 +512,8 @@ LIBRARY_SOURCES = {"AOK Library", "Library Workshops"}
 COURSE_SESSION = re.compile(r"^\s*[A-Z]{2,4}\s?\d{3}[A-Z]?\b")
 # Two words run together, "ClassesDeadline": a lower-case letter then a capital.
 _JOINED_TITLE = re.compile(r"[a-z]{2}[A-Z][a-z]")
+# A clock time inside a title: "Gala DEC 31 9:00 PM Hilton".
+_CLOCK_IN_TITLE = re.compile(r"\d:\d{2}\s*[AP]M", re.I)
 
 
 def _old_event_ids(rows: List[Dict[str, Any]], run_started: datetime, today: Optional[datetime] = None) -> List[str]:
@@ -531,6 +549,12 @@ def _old_event_ids(rows: List[Dict[str, Any]], run_started: datetime, today: Opt
         # ("Last Day Of ClassesDeadline For Complete Term Withdrawals"); each is now
         # saved on its own, so the joined copy goes once no run re-saves it.
         if row.get("source") == "UMBC Registrar" and _JOINED_TITLE.search(title) and not refreshed:
+            old_ids.append(rid)
+            continue
+        # Patch rows saved before Dec 31 2026 had the card's date and venue in the
+        # title ("...GalaDEC319:00 PMHilton..."); the title is now cut before them,
+        # so the old copy goes once no run re-saves it.
+        if row.get("source") == "Patch" and _CLOCK_IN_TITLE.search(title) and not refreshed:
             old_ids.append(rid)
             continue
         day = extract_calendar_date(str(row.get("date") or ""), today=today)

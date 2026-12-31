@@ -50,9 +50,9 @@ class MyUMBCGroupScraper(BaseScraper):
             title = ""
             heading = container.find(["h3", "h4", "strong"])
             if heading:
-                title = heading.get_text(strip=True)
+                title = BaseScraper.text_of(heading)
             else:
-                title = a.get_text(strip=True)
+                title = BaseScraper.text_of(a)
 
             if not title or len(title) < 3:
                 continue

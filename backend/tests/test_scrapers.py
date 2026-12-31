@@ -982,6 +982,38 @@ class PatchDayTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
+class TextOfTest(unittest.TestCase):
+    def test_pieces_keep_a_space_between_them(self):
+        from bs4 import BeautifulSoup
+        base = _load_real("base_scraper")
+        t = base.BaseScraper.text_of
+        html = ("<a><div>Charm City Gala</div><div><span>DEC</span><span>31</span></div>"
+                "<span>9:00 PM</span><span>Hilton</span></a>")
+        self.assertEqual(t(BeautifulSoup(html, "html.parser").a), "Charm City Gala DEC 31 9:00 PM Hilton")
+        html = ("<p>Meet at <b>UMBC</b>'s <a>Commons</a>, Room 2 (<i>near</i> Einstein's) on the "
+                "4<sup>th</sup>.\n\n  Tickets from $<b>25</b>!</p>")
+        self.assertEqual(t(BeautifulSoup(html, "html.parser").p),
+                         "Meet at UMBC's Commons, Room 2 (near Einstein's) on the 4th. Tickets from $25!")
+        self.assertEqual(t(None), "")
+
+    def test_patch_cards_without_a_heading_keep_only_the_title(self):
+        from bs4 import BeautifulSoup
+        patch = _load_real("patch_scraper")
+        P = patch.PatchCalendarScraper
+        self.assertEqual(P.split_card("Charm City Gala DEC 31 9:00 PM Hilton"), ("Charm City Gala", "9:00 PM"))
+        self.assertEqual(P.split_card("Winter Market JAN 3 Fells Point"), ("Winter Market", ""))
+        self.assertEqual(P.split_card("Dec 31 Bash at the Inner Harbor"), ("Dec 31 Bash at the Inner Harbor", ""))
+        page = ("<article><a href='/maryland/baltimore/calendar/event/20261231/c4/gala'>"
+                "<div>Charm City Countdown NYE Gala</div><div><span>DEC</span><span>31</span></div>"
+                "<span>9:00 PM</span><span>Hilton Baltimore</span></a></article>")
+        s = P()
+        s.get_soup = lambda url: BeautifulSoup(page, "html.parser")
+        events = s.scrape()
+        self.assertEqual([(e["title"], e["date"]) for e in events],
+                         [("Charm City Countdown NYE Gala", "2026-12-31 9:00 PM")])
+
+
+@unittest.skipUnless(HAVE_DEPS, "needs beautifulsoup4 and requests")
 class DiningHallPlaceTest(unittest.TestCase):
     def test_dining_hall_entry_names_true_grits(self):
         from bs4 import BeautifulSoup

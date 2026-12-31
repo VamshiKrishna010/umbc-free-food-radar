@@ -182,6 +182,18 @@ class DedupeTest(unittest.TestCase):
         self.assertEqual(main._stale_duplicate_ids(rows), ["umbc:77"])
         self.assertEqual(main._stale_duplicate_ids(rows[2:]), [])
 
+    def test_copies_saved_with_words_run_together_are_one_event(self):
+        rows = [
+            {"id": "ev_old", "title": "Charm City Countdown GalaDEC31", "date": "2026-12-31",
+             "description": "Ring in the year", "updated_at": "2026-12-30T10:00:00Z"},
+            {"id": "ev_new", "title": "Charm City Countdown Gala DEC 31", "date": "2026-12-31",
+             "description": "Ring in the year", "updated_at": "2026-12-31T23:00:00Z"},
+            {"id": "ev_other", "title": "Charm City Countdown Gala DEC 31", "date": "2027-01-07",
+             "description": "Ring in the year", "updated_at": "2026-12-31T23:00:00Z"},
+        ]
+        self.assertEqual(main._stale_duplicate_ids(rows), ["ev_old"])
+        self.assertEqual(main.squashed_title_key("", "2026-12-31"), "")
+
     def test_merges_copies_and_keeps_the_best_details(self):
         events = [
             {"title": "Pizza Night", "date": "Oct 15", "link": "https://my3.my.umbc.edu/events/7",
@@ -321,6 +333,20 @@ class OldEventCleanupTest(unittest.TestCase):
             {"id": "other", "title": "Game NightMovies", "source": "UMBC Events", "date": "Feb 2, 2027", "updated_at": old},
         ]
         self.assertEqual(main._old_event_ids(rows, run_started, today=datetime(2026, 12, 28, 18, 0)), ["joined"])
+
+    def test_patch_titles_holding_the_card_time_are_removed(self):
+        run_started = datetime(2026, 12, 31, 23, 0, tzinfo=timezone.utc)
+        old = "2026-12-31T19:00:00Z"
+        rows = [
+            {"id": "joined", "title": "Charm City Countdown NYE GalaDEC319:00 PMHilton Baltimore",
+             "source": "Patch", "date": "2026-12-31", "updated_at": old},
+            {"id": "cut", "title": "Charm City Countdown NYE Gala", "source": "Patch",
+             "date": "2026-12-31 9:00 PM", "updated_at": "2026-12-31T23:05:00Z"},
+            {"id": "plain", "title": "Holiday Market", "source": "Patch", "date": "2027-01-02", "updated_at": old},
+            {"id": "elsewhere", "title": "Talk 4:00 PM Room 101", "source": "UMBC Events",
+             "date": "Jan 30, 2027", "updated_at": old},
+        ]
+        self.assertEqual(main._old_event_ids(rows, run_started, today=datetime(2026, 12, 31, 18, 0)), ["joined"])
 
     def test_library_class_sessions_are_removed(self):
         run_started = datetime(2026, 12, 21, 23, 0, tzinfo=timezone.utc)

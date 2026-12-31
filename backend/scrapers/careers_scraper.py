@@ -63,12 +63,12 @@ class CareersScraper(BaseScraper):
                 continue
             container = a.find_parent(["article", "div", "li"])
             title_el = container.find(["h2", "h3", "h4"]) if container else None
-            title = title_el.get_text(strip=True) if title_el else a.get_text(strip=True)[:200]
+            title = BaseScraper.text_of(title_el) if title_el else BaseScraper.text_of(a)[:200]
             if not title or len(title) < 3 or title in seen_titles:
                 continue
             seen_titles.add(title)
             desc_el = container.find("p") if container else None
-            desc = desc_el.get_text(strip=True)[:400] if desc_el else ""
+            desc = BaseScraper.text_of(desc_el)[:400] if desc_el else ""
             date_text = self._extract_date(container) if container else ""
             body_text = f"{title} {desc}".strip().lower()
             if any(skip in body_text for skip in ["menu", "search", "breadcrumb", "skip to content"]):
@@ -91,7 +91,7 @@ class CareersScraper(BaseScraper):
                 or soup
             )
             for strong in content_root.find_all(["strong", "b", "h3", "h4"]):
-                title = strong.get_text(strip=True)
+                title = BaseScraper.text_of(strong)
                 if not title or len(title) < 5 or title in seen_titles:
                     continue
                 # Skip navigation/boilerplate items
@@ -102,7 +102,7 @@ class CareersScraper(BaseScraper):
                     continue
                 seen_titles.add(title)
                 parent = strong.find_parent(["p", "li", "div", "section"])
-                desc = parent.get_text(strip=True)[:400] if parent else ""
+                desc = BaseScraper.text_of(parent)[:400] if parent else ""
                 date_text = self._extract_date(parent) if parent else ""
                 has_event_terms = bool(re.search(r"(event|workshop|career|fair|recruit|session)", f"{title} {desc}", re.I))
                 if len(desc) < 30 and not date_text:

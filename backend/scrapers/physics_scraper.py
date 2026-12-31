@@ -35,7 +35,7 @@ class PhysicsScraper(BaseScraper):
 
             container = a.find_parent(["p", "div", "li", "tr", "section"])
             title_raw = (container.find(["h2", "h3"]) if container else None)
-            title_raw = title_raw.get_text(strip=True)[:200] if title_raw else a.get_text(strip=True)[:200]
+            title_raw = BaseScraper.text_of(title_raw)[:200] if title_raw else BaseScraper.text_of(a)[:200]
             title = f"Physics Colloquium: {title_raw}" if title_raw else "Physics Colloquium"
 
             ev = self.scrape_localist_detail(link, title, source="Physics Department")

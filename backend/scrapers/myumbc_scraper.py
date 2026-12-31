@@ -164,14 +164,14 @@ class MyUMBCScraper(BaseScraper):
                 # div.title and have no heading, so the link's own text is the title there.
                 title_box = a.find_parent(class_=lambda x: x and 'title' in x.lower())
                 heading = container.find(['h3', 'h4', 'strong'])
-                if title_box and container in title_box.parents and self._is_valid_title(a.get_text(strip=True)):
-                    title = a.get_text(strip=True)
-                elif heading and self._is_valid_title(heading.get_text(strip=True)):
-                    title = heading.get_text(strip=True)
-                elif self._is_valid_title(a.get_text(strip=True)):
-                    title = a.get_text(strip=True)
+                if title_box and container in title_box.parents and self._is_valid_title(BaseScraper.text_of(a)):
+                    title = BaseScraper.text_of(a)
+                elif heading and self._is_valid_title(BaseScraper.text_of(heading)):
+                    title = BaseScraper.text_of(heading)
+                elif self._is_valid_title(BaseScraper.text_of(a)):
+                    title = BaseScraper.text_of(a)
                 elif heading:
-                    title = heading.get_text(strip=True)
+                    title = BaseScraper.text_of(heading)
                 elif len(text_parts) > 2:
                     title = text_parts[2]
 
@@ -207,7 +207,7 @@ class MyUMBCScraper(BaseScraper):
 
         if not events and soup is not None:
             # Say why, so the next fix doesn't need the page (myUMBC can't be read from the cloud box).
-            title = soup.title.get_text(strip=True) if soup.title else "no title"
+            title = BaseScraper.text_of(soup.title) if soup.title else "no title"
             print(f"  [myUMBC] {self.base_url}: page {title!r}, {links} event links,"
                   f" {no_box} outside an event box, {no_title} without a title; first link in: {first_box or 'none'}")
         elif events and not any(e['description'].startswith('Location:') for e in events):
