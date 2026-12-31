@@ -663,8 +663,10 @@ export function deduplicateEvents(events) {
         .trim();
     }
 
-    // Group key: if standard ID match, use canonical ID + date, else use cleanTitle + date
-    let groupKey = `${cleanTitle}||${dateKey}`;
+    // Group key: if standard ID match, use canonical ID + date, else use the title
+    // with no spaces at all + date, so "GalaDEC31" (saved before the scraper kept
+    // the spaces between words) and "Gala DEC 31" are one event.
+    let groupKey = `${cleanTitle.replace(/ /g, '')}||${dateKey}`;
     const myumbcMatch = normUrl.match(/my\.umbc\.edu\/(?:groups\/[^/]+\/)?events\/(\d+)/i);
     const localistMatch = normUrl.match(/\/events?\/event\/(\d+)/i) || (ev.id && String(ev.id).match(/^localist:(\d+)/i));
     const eventbriteMatch = rawLink.match(EVENTBRITE_LINK);
@@ -746,9 +748,30 @@ function toWire(ev) {
   return out;
 }
 
-// Supabase rows in, the events the page shows out: dates read, food and place
-// found, duplicates merged, start and end as ISO text.
+// "CANCELED: Senior Flute Recital", "Open Mic (Cancelled)", "Book Talk - CANCELED".
+const CANCELED_TITLE = /^\W*cancell?ed\b|[(\[]\s*cancell?ed\s*[)\]]|[-\u2013\u2014:|]\s*cancell?ed\W*$/i;
+// "Canceled. We hope to see you next term", "This event has been cancelled."
+const CANCELED_NOUN = '(?:event|recital|concert|performance|talk|session|meeting|workshop|program|show|game|match|seminar|lecture|class|party|fair)s?';
+const CANCELED_TEXT = new RegExp(
+  '^\\W*cancell?ed\\b'
+  // A sentence that starts with the event, so "If the event is canceled, ..." doesn't count.
+  + `|(?:^|[.!?]\\s+)(?:(?!(?:if|unless|when|whether|should|in)\\b)[\\w'\u2019]+\\s+){0,5}?${CANCELED_NOUN}\\s+(?:has|have|had)\\s+been\\s+cancell?ed\\b`
+  + `|(?:^|[.!?]\\s+)(?:(?!(?:if|unless|when|whether|should|in)\\b)[\\w'\u2019]+\\s+){0,5}?${CANCELED_NOUN}\\s+(?:is|are|was|were)\\s+(?:now\\s+)?cancell?ed\\b`,
+  'i',
+);
+
+// True when the event's own title or text says it was called off. Dates and
+// deadlines ("Classes Canceled", "Thanksgiving: no classes") are left alone: there
+// "canceled" is the news, not the event's status.
+export function isCanceled(item) {
+  if (!item || item.category === 'important_date') return false;
+  if (CANCELED_TITLE.test(String(item.title || ''))) return true;
+  return CANCELED_TEXT.test(stripLocationPrefix(String(item.description || '')));
+}
+
+// Supabase rows in, the events the page shows out: canceled events left out,
+// dates read, food and place found, duplicates merged, start and end as ISO text.
 export function processEvents(rows, now = new Date()) {
-  const list = (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r === 'object');
+  const list = (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r === 'object' && !isCanceled(r));
   return deduplicateEvents(list.map((r) => normalizeEvent(r, now))).map(toWire);
 }

@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import {
   parseEventDate, extractLocation, stripLocationPrefix, areaOf, extractFoodItems,
   normalizeEvent, deduplicateEvents, processEvents, zoneParts, zonedDate,
-  resolveRelativeDate, dayFromLink, repairTitle,
+  resolveRelativeDate, dayFromLink, repairTitle, isCanceled,
 } from '../api/_lib/events-core.js';
 
 // UMBC wall-clock text, like "2026-12-13 18:00", so failures are easy to read.
@@ -484,4 +484,33 @@ test('a day that does not exist is no date, not the next month', () => {
   assert.equal(parseEventDate('Feb 28, 2027', now).start.toISOString(), '2027-02-28T05:00:00.000Z');
   assert.equal(parseEventDate('2/29/2028', now).start.toISOString(), '2028-02-29T14:00:00.000Z');
   assert.equal(parseEventDate('12-31-2026', now).start.toISOString(), '2026-12-31T05:00:00.000Z');
+});
+
+test('canceled events are left out, deadlines that say canceled are kept', () => {
+  const said = (title, description = '', category = 'campus_event') => isCanceled({ title, description, category });
+  assert.equal(said('CANCELED: Senior Flute Recital'), true);
+  assert.equal(said('Open Mic (Cancelled)'), true);
+  assert.equal(said('Book Talk - CANCELED'), true);
+  assert.equal(said('Emiri Ohki Senior Flute Recital', 'Location: Linehan Concert Hall \u2014 Canceled'), true);
+  assert.equal(said('Recital', "Emiri Ohki's senior flute recital has been canceled. Sorry!"), true);
+  assert.equal(said('Hike', 'Join us. This event has been cancelled due to weather.'), true);
+  assert.equal(said('Hike', 'If the event is canceled, we will email you.'), false);
+  assert.equal(said('Game', 'Rain plan: should the game be canceled we move inside.'), false);
+  assert.equal(said('Hike', 'In case the event is canceled, check back here.'), false);
+  assert.equal(said('How to handle canceled flights'), false);
+  assert.equal(said('Classes Canceled', '', 'important_date'), false);
+
+  const out = processEvents([
+    { id: 'a', title: 'CANCELED: Pizza Night', date: '2027-01-20 6 PM' },
+    { id: 'b', title: 'Pizza Night', date: '2027-01-21 6 PM' },
+  ], DEC_17);
+  assert.deepEqual(out.map((e) => e.id), ['b']);
+});
+
+test('a copy saved with its words run together merges with the spaced one', () => {
+  const out = processEvents([
+    { id: 'old', title: 'Charm City Countdown GalaDEC31', date: '2026-12-31', source: 'Patch' },
+    { id: 'new', title: 'Charm City Countdown Gala DEC 31', date: '2026-12-31', source: 'Patch' },
+  ], DEC_17);
+  assert.equal(out.length, 1);
 });
