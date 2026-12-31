@@ -471,6 +471,28 @@ Read every commit since Dec 8 and the current API, page, middleware, scraper and
 - **Supabase:** a publishable (anon) key and the project URL were in `frontend/script.js` in Feb 2026, so they are in the public history. Check in Supabase that Row Level Security is on for `events` and anon can only read (as in `backend/database/supabase_migration.sql`). Rotating that key is optional; if you do, update `SUPABASE_ANON_KEY` in Vercel.
 - **Inline click handlers:** the page uses `onclick="..."`, so the CSP must allow `'unsafe-inline'` scripts and gives no backup if an escape is ever missed. Moving to one delegated click listener would let the CSP drop it. Medium.
 
+## 2026-12-31
+
+### Fixed: scrapers ran words together (bug 45)
+- **Bug:** 59 places in the scrapers read text with `get_text(strip=True)`, which joins each tag's text with nothing between. A Patch card came out as "Charm City Countdown NYE ... GalaDEC319:00 PMHilton...", and any title, date or description split over tags (bold words, links, date badges) lost its spaces.
+- **Change:** one `BaseScraper.text_of` used everywhere: one space between pieces, runs of spaces made one, and no space added before a comma or ")", after "(" or "$", or inside "4th" and "UMBC's".
+- **Old copies:** a title that gains spaces gets a new id. The run's dedupe and the table clean-up now also group events by the title with no spaces at all plus the day (`squashed_title_key` in `main.py`), so the old joined row is removed at the next scrape and the spaced one kept. The API groups the same way, so the two never both show before that.
+- **Note:** once the Discord webhook works again, a food event whose title changed this way may be announced once more under its new id.
+
+### Fixed: Patch titles held the date and venue
+- Patch cards have no heading, so the whole card was the title. `PatchCalendarScraper.split_card` cuts the title before the capital-letter date badge ("DEC 31") and keeps the time after it, so the date becomes "2026-12-31 9:00 PM" (day from the link) instead of the day alone. Old rows with a clock time in the title are pruned once no run re-saves them. Built from the joined title in the log; Patch's page is blocked from the cloud box.
+
+### Fixed: canceled events still showed (bug 46)
+- **Change:** `isCanceled` in `api/_lib/events-core.js`; the API leaves out an event whose title says canceled ("CANCELED: ...", "(Cancelled)", "... - Canceled") or whose description starts with "Canceled" or says the event, recital, talk etc. "has been" or "is" canceled. "If the event is canceled, ..." doesn't count, and deadlines (Registrar, Official Dates) are never left out, since "Classes Canceled" is the news there.
+
+### Looked at
+- **Eventbrite places (bug 39):** today's scrape says 15 of 20 with a place (6 of 20 on Dec 25 and 27), so the card layout seems fine again. Dateless Eventbrite rows (40) unchecked.
+- **Grad School 0 events:** same as earlier runs; its Google Calendars have nothing upcoming yet (bug 24).
+
+### How I checked
+- `npm test`: 53 web and 95 scraper tests pass (2 web and 4 scraper tests new): pieces of a card keep their spaces, punctuation and "4th" stay tight, a Patch card gives "Charm City Countdown NYE Gala" at 9:00 PM, the joined and spaced copies are one event, the Patch prune, and 11 canceled / not canceled cases.
+- **Not checked:** the real pages (blocked from the cloud box) and the live list; the new titles and the clean-up show after the next scrape.
+
 ## Backlog (ranked, Dec 11 2026 review)
 
 Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first, then features, each roughly in the order I'd do them. Size: tiny (minutes), small (one run), medium (a run or two), large (several runs).
@@ -533,7 +555,7 @@ Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first
 37. **Done Dec 27.** ~~myUMBC events saved as "4 PM" keep that title.~~
 38. **Done Dec 27.** ~~myUMBC /events loses day, time and place (box holds only the link).~~
 
-39. **Eventbrite places dropped from 16 of 20 (Dec 21) to 6 of 20.** Seen in the Dec 25 and 27 logs. The card layout may have changed again. Needs the page (blocked here); a log line with the first card's parts, like myUMBC's, would show why. Small.
+39. **Back to 15 of 20 on Dec 31.** ~~Eventbrite places dropped from 16 of 20 (Dec 21) to 6 of 20.~~ Seen in the Dec 25 and 27 logs. The card layout may have changed again. Needs the page (blocked here); a log line with the first card's parts, like myUMBC's, would show why. Small.
 
 40. **Some Eventbrite events have no date** ("Ravens Rooftop NYE Party", "The Bygone Ball" show as ongoing). Probably the same card change as 39. Small.
 
@@ -543,9 +565,11 @@ Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first
 43. **Done Dec 28.** ~~UMBC Tickets games titled "GET TICKETS".~~
 44. **Done Dec 28.** ~~Registrar days with two events saved as one joined title.~~
 
-45. **Other scrapers run words together.** Several use `get_text(strip=True)`, which drops the spaces between pieces of text. Patch's "Charm City Countdown NYE 2026/2027 ... GalaDEC319:00 PMHilton..." title is one. Small each.
+45. **Done Dec 31.** ~~Other scrapers run words together.~~ Several use `get_text(strip=True)`, which drops the spaces between pieces of text. Patch's "Charm City Countdown NYE 2026/2027 ... GalaDEC319:00 PMHilton..." title is one. Small each.
 
-46. **Canceled events still show.** "Emiri Ohki Senior Flute Recital" (Dec 13) says "Canceled" in its description. Could tag or hide events whose title or description says canceled. Small.
+46. **Done Dec 31.** ~~Canceled events still show.~~ "Emiri Ohki Senior Flute Recital" (Dec 13) says "Canceled" in its description. Could tag or hide events whose title or description says canceled. Small.
+
+**Next up (Dec 31):** check the new titles and the clean-up after the next scrape, then 40 (dateless Eventbrite rows), 25 and 21. Still waiting on you: 29 (Patch), 23 (new Discord webhook), 3 (Discord invite link).
 
 **Next up (Dec 28):** 45 (Patch's joined titles aside, which wait on 29), 46, then 39 and 40 (add a log line first), 25 and 21. Still waiting on you: 29 (Patch), 23 (new Discord webhook), 3 (Discord invite link).
 
