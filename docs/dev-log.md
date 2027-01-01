@@ -471,6 +471,23 @@ Read every commit since Dec 8 and the current API, page, middleware, scraper and
 - **Supabase:** a publishable (anon) key and the project URL were in `frontend/script.js` in Feb 2026, so they are in the public history. Check in Supabase that Row Level Security is on for `events` and anon can only read (as in `backend/database/supabase_migration.sql`). Rotating that key is optional; if you do, update `SUPABASE_ANON_KEY` in Vercel.
 - **Inline click handlers:** the page uses `onclick="..."`, so the CSP must allow `'unsafe-inline'` scripts and gives no backup if an escape is ever missed. Moving to one delegated click listener would let the CSP drop it. Medium.
 
+## 2027-01-01
+
+### Fixed: Eventbrite events in the coming week had no date and no place (bugs 39 and 40)
+- **Bug:** a card for an event a few days away shows the weekday alone ("Saturday • 9:00 PM", "Wed at 7 PM"). The card reader only knew "Sat, Jan 10 ..." (weekday with a comma or a month), "Today" and "Tomorrow", so those lines were skipped: the date stayed TBA, and since the venue is the line after the date, the venue was lost too. That fits the undated "Ravens Rooftop NYE Party" and "The Bygone Ball" rows and the runs with 6 of 20 places in late December.
+- **Change:** `DATE_RE` in `eventbrite_scraper.py` also reads a line that starts with a weekday followed by "•", "at" or a time, and "Tonight". A venue that merely starts like a weekday ("Sunset Lounge 21", "Friends at the Park") is not taken as a date. The weekday is turned into the next real day by the existing relative-date code.
+- **Backup:** the search page's JSON-LD (the event list Eventbrite gives search engines) is read too, and fills a card's date (exact start) and venue when the card doesn't show them. If the page has none, nothing changes.
+- **Old copies:** the event now gets a new id (title plus day), so the old undated row would show as "ongoing" for a week. The API folds an undated Eventbrite copy into the dated copy of the same event number, and the scraper's prune removes an undated row that this run didn't save when the same source saved the same link with a real day this run (`_link_key` in `main.py`; a site's bare home page never counts as a match).
+
+### Looked at
+- **Dec 31 fixes after the scrapes:** the first scrape after the push (Dec 31 23:41) removed 1 joined-title copy and pruned 3, then 11 more at 00:11; later runs found nothing left to clean. Patch still gives 20 events, 0 with a place.
+- **Eventbrite today:** 20 events at 00:11 and 07:35 (17 and 16 with a place); the 16:00 run got the "Let's confirm you are human" page twice and found 0.
+- **Career Center (2 events, 0 with a place) and Library (39 of 63 with a place):** need the real pages, which are blocked from the cloud box.
+
+### How I checked
+- `npm test`: 54 web and 98 scraper tests pass (1 web and 3 scraper tests new): weekday-only cards give the date and venue, look-alike venues don't, JSON-LD fills a card with no date line but doesn't overwrite one that has it, the undated and dated copies are one event in the API in either order, and the prune removes only the undated copy of a link saved with a day this run by the same source.
+- **Not checked:** the real Eventbrite page (blocked here), whether its JSON-LD lists every card, and the live list.
+
 ## 2026-12-31
 
 ### Fixed: scrapers ran words together (bug 45)
@@ -555,9 +572,9 @@ Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first
 37. **Done Dec 27.** ~~myUMBC events saved as "4 PM" keep that title.~~
 38. **Done Dec 27.** ~~myUMBC /events loses day, time and place (box holds only the link).~~
 
-39. **Back to 15 of 20 on Dec 31.** ~~Eventbrite places dropped from 16 of 20 (Dec 21) to 6 of 20.~~ Seen in the Dec 25 and 27 logs. The card layout may have changed again. Needs the page (blocked here); a log line with the first card's parts, like myUMBC's, would show why. Small.
+39. **Done Jan 1 (weekday-only cards, see above).** ~~Eventbrite places dropped from 16 of 20 (Dec 21) to 6 of 20.~~ Seen in the Dec 25 and 27 logs. The card layout may have changed again. Needs the page (blocked here); a log line with the first card's parts, like myUMBC's, would show why. Small.
 
-40. **Some Eventbrite events have no date** ("Ravens Rooftop NYE Party", "The Bygone Ball" show as ongoing). Probably the same card change as 39. Small.
+40. **Done Jan 1.** ~~Some Eventbrite events have no date~~ ("Ravens Rooftop NYE Party", "The Bygone Ball" show as ongoing). Probably the same card change as 39. Small.
 
 41. **Probably empty for the break (Dec 28).** Biology finds 0 events every run since at least Dec 21 (biology.umbc.edu/seminars-events/). Could be the break, or the page moved. Small.
 
@@ -568,6 +585,8 @@ Found by reading the whole repo on Dec 11. Nothing here is fixed yet. Bugs first
 45. **Done Dec 31.** ~~Other scrapers run words together.~~ Several use `get_text(strip=True)`, which drops the spaces between pieces of text. Patch's "Charm City Countdown NYE 2026/2027 ... GalaDEC319:00 PMHilton..." title is one. Small each.
 
 46. **Done Dec 31.** ~~Canceled events still show.~~ "Emiri Ohki Senior Flute Recital" (Dec 13) says "Canceled" in its description. Could tag or hide events whose title or description says canceled. Small.
+
+**Next up (Jan 1):** check after the next Eventbrite scrape that the places stay near 20 of 20 and no undated Eventbrite rows show; then 25 (Career Center and Library places) and 21 (Tickets), which need the pages. Still waiting on you: 29 (Patch), 23 (new Discord webhook), 3 (Discord invite link).
 
 **Next up (Dec 31):** check the new titles and the clean-up after the next scrape, then 40 (dateless Eventbrite rows), 25 and 21. Still waiting on you: 29 (Patch), 23 (new Discord webhook), 3 (Discord invite link).
 
