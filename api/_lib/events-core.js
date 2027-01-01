@@ -632,6 +632,46 @@ function isMy3Host(urlStr) {
   }
 }
 
+// Folds ev into existing, a copy of the same event: keeps existing's id and
+// date, and takes the better title, place, description and link of the two.
+function mergeInto(existing, ev) {
+  // Remember the merged copy's id and link, so a bookmark made on the
+  // old event page, or a shared link, under either one still finds this event.
+  const alt = new Set(existing.alt_keys || []);
+  [ev.id, ev.link, ...(ev.alt_keys || [])].forEach((k) => { if (k && k !== existing.id) alt.add(k); });
+  existing.alt_keys = [...alt];
+  // Merge food items
+  const foodSet = new Set(existing.food_items || []);
+  (ev.food_items || []).forEach((f) => foodSet.add(f));
+  existing.food_items = [...foodSet];
+
+  // A real title beats one rebuilt from a link or a card.
+  if (existing.title_repaired && !ev.title_repaired) {
+    existing.title = ev.title;
+    existing.title_repaired = false;
+  }
+
+  // Promote category if one is food_event
+  if (ev.category === 'food_event') existing.category = 'food_event';
+
+  // Prefer specific location
+  if (!existing.location_known && ev.location_known) {
+    existing.location = ev.location;
+    existing.location_known = true;
+    existing.area = ev.area;
+  }
+
+  // Prefer richer description
+  if ((ev.description || '').length > (existing.description || '').length) {
+    existing.description = ev.description;
+  }
+
+  // Prefer clean link without my3.
+  if (isMy3Host(existing.link) && !isMy3Host(ev.link)) {
+    existing.link = ev.link;
+  }
+}
+
 // Merges events that two sources (or two scrapes) listed twice, keeping the
 // richest copy and the other copy's id and link in alt_keys.
 export function deduplicateEvents(events) {
@@ -682,43 +722,25 @@ export function deduplicateEvents(events) {
     if (!groups.has(groupKey)) {
       groups.set(groupKey, ev);
     } else {
-      const existing = groups.get(groupKey);
-      // Remember the merged copy's id and link, so a bookmark made on the
-      // old event page, or a shared link, under either one still finds this event.
-      const alt = new Set(existing.alt_keys || []);
-      [ev.id, ev.link, ...(ev.alt_keys || [])].forEach((k) => { if (k && k !== existing.id) alt.add(k); });
-      existing.alt_keys = [...alt];
-      // Merge food items
-      const foodSet = new Set(existing.food_items || []);
-      (ev.food_items || []).forEach((f) => foodSet.add(f));
-      existing.food_items = [...foodSet];
-
-      // A real title beats one rebuilt from a link or a card.
-      if (existing.title_repaired && !ev.title_repaired) {
-        existing.title = ev.title;
-        existing.title_repaired = false;
-      }
-
-      // Promote category if one is food_event
-      if (ev.category === 'food_event') existing.category = 'food_event';
-
-      // Prefer specific location
-      if (!existing.location_known && ev.location_known) {
-        existing.location = ev.location;
-        existing.location_known = true;
-        existing.area = ev.area;
-      }
-
-      // Prefer richer description
-      if ((ev.description || '').length > (existing.description || '').length) {
-        existing.description = ev.description;
-      }
-
-      // Prefer clean link without my3.
-      if (isMy3Host(existing.link) && !isMy3Host(ev.link)) {
-        existing.link = ev.link;
-      }
+      mergeInto(groups.get(groupKey), ev);
     }
+  }
+
+  // An Eventbrite event saved once with no date (before the scraper read
+  // "Saturday • 9 PM" cards, Jan 1 2027) and again with its day is one event:
+  // the undated copy folds into a dated one instead of showing as ongoing.
+  const datedEventbrite = new Map();
+  for (const [key, ev] of groups) {
+    const m = key.match(/^eventbrite:([^|]+)\|\|/);
+    if (m && ev.start instanceof Date && !datedEventbrite.has(m[1])) datedEventbrite.set(m[1], ev);
+  }
+  for (const [key, ev] of [...groups]) {
+    const m = key.match(/^eventbrite:([^|]+)\|\|/);
+    if (!m || ev.start instanceof Date) continue;
+    const dated = datedEventbrite.get(m[1]);
+    if (!dated) continue;
+    mergeInto(dated, ev);
+    groups.delete(key);
   }
 
   return [...groups.values()];

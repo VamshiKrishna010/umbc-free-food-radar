@@ -348,6 +348,33 @@ class OldEventCleanupTest(unittest.TestCase):
         ]
         self.assertEqual(main._old_event_ids(rows, run_started, today=datetime(2026, 12, 31, 18, 0)), ["joined"])
 
+    def test_undated_copy_goes_once_the_same_link_has_a_day(self):
+        run_started = datetime(2027, 1, 1, 16, 0, tzinfo=timezone.utc)
+        old = "2026-12-31T19:00:00Z"
+        new = "2027-01-01T16:05:00Z"
+        link = "https://www.eventbrite.com/e/the-bygone-ball-tickets-123"
+        rows = [
+            {"id": "undated", "title": "The Bygone Ball", "source": "Eventbrite", "date": "TBA",
+             "link": link + "?aff=x", "updated_at": old},
+            {"id": "dated", "title": "The Bygone Ball", "source": "Eventbrite", "date": "Jan 3, 2027 9:00 PM",
+             "link": link, "updated_at": new},
+            # Still listed this run: kept.
+            {"id": "listed", "title": "Weekly Trivia", "source": "Eventbrite", "date": "TBA",
+             "link": "https://www.eventbrite.com/e/trivia-9", "updated_at": new},
+            {"id": "trivia-day", "title": "Weekly Trivia Jan 5", "source": "Eventbrite", "date": "Jan 5, 2027",
+             "link": "https://www.eventbrite.com/e/trivia-9", "updated_at": new},
+            # Another source, or a site's home page, doesn't count.
+            {"id": "other-source", "title": "The Bygone Ball", "source": "Meetup", "date": "TBA",
+             "link": link, "updated_at": old},
+            {"id": "home-a", "title": "Open House", "source": "Career Center", "date": "TBA",
+             "link": "https://careers.umbc.edu", "updated_at": old},
+            {"id": "home-b", "title": "Fair", "source": "Career Center", "date": "Jan 20, 2027",
+             "link": "https://careers.umbc.edu/", "updated_at": new},
+        ]
+        self.assertEqual(main._old_event_ids(rows, run_started, today=datetime(2027, 1, 1, 11, 0)), ["undated"])
+        self.assertEqual(main._link_key("HTTP://www.Eventbrite.com/e/x-1/?a=b#c"), "eventbrite.com/e/x-1")
+        self.assertEqual(main._link_key("https://careers.umbc.edu/"), "")
+
     def test_library_class_sessions_are_removed(self):
         run_started = datetime(2026, 12, 21, 23, 0, tzinfo=timezone.utc)
         rows = [

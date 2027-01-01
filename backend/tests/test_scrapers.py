@@ -76,6 +76,44 @@ class EventbriteCardTest(unittest.TestCase):
         self.assertEqual(read(self.card("Tomorrow at 6:00 PM", "Free"), "x"), ("Tomorrow at 6:00 PM", "", "Free"))
         self.assertEqual(read(self.card("Sat, Jan 10 • 1:00 PM", "Online event"), "x")[1], "")
 
+    def test_weekday_only_dates(self):
+        # Events in the coming week show the weekday alone; those were saved
+        # with no date and, since the venue comes after the date, no venue.
+        read = self.eb.EventbriteScraper.read_card
+        got = read(self.card("Saturday \u2022 9:00 PM", "Hotel Revival", "From $45.00"), "x")
+        self.assertEqual(got, ("Saturday \u2022 9:00 PM", "Hotel Revival", "From $45.00"))
+        self.assertEqual(read(self.card("Wed at 7:00 PM", "UMBC"), "x")[:2], ("Wed at 7:00 PM", "UMBC"))
+        self.assertEqual(read(self.card("Tonight at 8:00 PM", "The Ottobar"), "x")[:2],
+                         ("Tonight at 8:00 PM", "The Ottobar"))
+        # A venue that starts like a weekday is not a date.
+        self.assertEqual(read(self.card("Sat, Jan 10 \u2022 1:00 PM", "Sunset Lounge 21"), "x")[1],
+                         "Sunset Lounge 21")
+        self.assertEqual(read(self.card("Friends at the Park 5"), "x")[0], "TBA")
+
+    def test_jsonld_fills_missing_date_and_venue(self):
+        import json
+        ld = {"@type": "ItemList", "itemListElement": [{"@type": "ListItem", "item": {
+            "@type": "Event", "name": "The Bygone Ball",
+            "url": "https://www.eventbrite.com/e/the-bygone-ball-tickets-123?aff=ebdssbdestsearch",
+            "startDate": "2026-12-31T20:00:00-05:00",
+            "location": {"@type": "Place", "name": "The Belvedere",
+                         "address": {"addressLocality": "Baltimore", "addressRegion": "MD"}}}}]}
+        html = (
+            f"<script type='application/ld+json'>{json.dumps(ld)}</script>"
+            "<section><a href='/e/the-bygone-ball-tickets-123?aff=x'><h3>The Bygone Ball</h3></a>"
+            "<p>Sales end soon</p><p>From $60.00</p></section>"
+            "<section><a href='/e/other-tickets-456'><h3>Other Party Night</h3></a>"
+            "<p>Sat, Jan 10 \u2022 1:00 PM</p><p>Stem &amp; Vine</p></section>"
+        )
+        scraper = self.eb.EventbriteScraper.__new__(self.eb.EventbriteScraper)
+        events = scraper.parse(self.soup(html, "html.parser"))
+        self.assertEqual(events[0]["date"], "2026-12-31T20:00:00-05:00")
+        self.assertTrue(events[0]["description"].startswith("Location: The Belvedere, Baltimore, MD"))
+        self.assertIn("Tickets from $60.00", events[0]["description"])
+        # A card that has its own date and venue keeps them.
+        self.assertEqual(events[1]["date"], "Sat, Jan 10 \u2022 1:00 PM")
+        self.assertTrue(events[1]["description"].startswith("Location: Stem & Vine"))
+
     def test_tickets_button_is_not_an_event(self):
         # The card's title link and its "Tickets" button go to the same event with
         # different tracking queries; the button came first on some cards.

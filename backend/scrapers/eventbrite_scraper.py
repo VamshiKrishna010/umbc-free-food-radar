@@ -4,9 +4,14 @@ from typing import List, Dict
 from bs4 import BeautifulSoup
 from .base_scraper import BaseScraper
 
+# A card's date line: "Thu, Dec 17 • 7:00 PM", "Tomorrow at 6:00 PM", or, for
+# an event in the coming week, the weekday alone ("Saturday • 9:00 PM", "Wed
+# at 7 PM"). The weekday-alone kind wasn't read before Jan 1 2027, so such
+# events were saved with no date and no venue (bugs 39 and 40).
 DATE_RE = re.compile(
     r'\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,|\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b'
-    r'|\b(Today|Tomorrow)\b'
+    r'|\b(Today|Tonight|Tomorrow)\b'
+    r'|^(Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat|Sun)(?:day|nesday|sday|rsday|urday)?\.?\s*(?:\u2022|\u00b7|at\b|\d)'
 )
 PRICE_RE = re.compile(r'^(Free|From\s+[$\u00a3\u20ac]\s*[\d.,]+|[$\u00a3\u20ac]\s*[\d.,]+)', re.I)
 # Badges and counters on a card that are neither the date nor the venue.
@@ -93,9 +98,37 @@ class EventbriteScraper(BaseScraper):
                 time.sleep(self.RETRY_WAIT_SECONDS)
         return []
 
+    @staticmethod
+    def clean_link(href: str) -> str:
+        """An event link without its tracking query, with Eventbrite's host."""
+        link = str(href or "").split("?")[0].split("#")[0]
+        if link and not link.startswith("http"):
+            link = "https://www.eventbrite.com" + link
+        return link
+
+    @classmethod
+    def jsonld_by_link(cls, soup) -> Dict[str, Dict]:
+        """The page's JSON-LD events, by link: {link: {"date": ..., "place": ...}}.
+
+        The search page lists its events in JSON-LD too, with an exact start
+        and the venue, so a card whose date or venue can't be read still gets them.
+        """
+        found = {}
+        for item in cls.jsonld_events(soup):
+            link = cls.clean_link(item.get("url"))
+            if "/e/" not in link or link in found:
+                continue
+            start = " ".join(str(item.get("startDate") or "").split())
+            found[link] = {
+                "date": start[:50],
+                "place": cls.jsonld_place(item.get("location")),
+            }
+        return found
+
     def parse(self, soup) -> List[Dict]:
         events = []
         seen_links = set()
+        from_jsonld = self.jsonld_by_link(soup)
         for a in soup.find_all("a", href=True):
             href = a["href"]
             if "/e/" not in href:
@@ -104,9 +137,7 @@ class EventbriteScraper(BaseScraper):
             # A card links to its event more than once (the title, the picture,
             # a "Tickets" button), with different tracking queries, so compare
             # links without the query.
-            clean_link = href.split("?")[0].split("#")[0]
-            if not clean_link.startswith("http"):
-                clean_link = "https://www.eventbrite.com" + clean_link
+            clean_link = self.clean_link(href)
             if clean_link in seen_links:
                 continue
 
@@ -125,6 +156,11 @@ class EventbriteScraper(BaseScraper):
             
             card = a.find_parent("section") or a.find_parent("div", class_=re.compile(r"event-card", re.I))
             date_text, venue, price = self.read_card(card, title)
+            extra = from_jsonld.get(clean_link, {})
+            if date_text == "TBA" and extra.get("date"):
+                date_text = extra["date"]
+            if not venue and extra.get("place"):
+                venue = extra["place"]
 
             events.append({
                 "title": title[:100],

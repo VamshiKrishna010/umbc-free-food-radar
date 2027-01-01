@@ -446,6 +446,28 @@ test('Eventbrite "Tickets" rows take the event name from the link and merge into
     assert.equal(lone[0].title, 'Its All About The Children Kwanzaa Celebration');
 });
 
+test('an undated Eventbrite copy folds into the dated copy of the same event', () => {
+    const link = 'https://www.eventbrite.com/e/the-bygone-ball-tickets-1234567890';
+    const rows = [
+        { id: 'old', title: 'The Bygone Ball', date: 'TBA', link: link + '?aff=x', description: 'The Bygone Ball. Tickets from $60.00',
+          source: 'Eventbrite', updated_at: '2026-12-30T15:00:00Z' },
+        { id: 'new', title: 'The Bygone Ball', date: 'Saturday • 9:00 PM', link,
+          description: 'Location: The Belvedere — The Bygone Ball. Tickets from $60.00', source: 'Eventbrite', updated_at: '2026-12-31T15:00:00Z' },
+    ];
+    for (const order of [rows, [...rows].reverse()]) {
+        const out = processEvents(order, DEC_17);
+        assert.equal(out.length, 1);
+        assert.equal(out[0].id, 'new');
+        assert.equal(out[0].location, 'The Belvedere');
+        assert.ok(out[0].alt_keys.includes('old'));
+    }
+    // With no dated copy, the undated one still shows.
+    assert.equal(processEvents([rows[0]], DEC_17).length, 1);
+    // Two different Eventbrite events stay apart.
+    const other = { ...rows[0], id: 'x', link: 'https://www.eventbrite.com/e/other-party-tickets-9999999999' };
+    assert.equal(processEvents([other, rows[1]], DEC_17).length, 2);
+});
+
 test('myUMBC counters ("6 paws", "24 signups") are not part of a room', () => {
     assert.equal(extractLocation('Lunch @ The Light The Commons : Skylight 6 paws · 24 signups'), 'The Commons: Skylight');
     assert.equal(extractLocation('Study break at Commons: Ballroom 2 signups'), 'Commons: Ballroom');

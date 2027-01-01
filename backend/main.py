@@ -516,6 +516,17 @@ _JOINED_TITLE = re.compile(r"[a-z]{2}[A-Z][a-z]")
 _CLOCK_IN_TITLE = re.compile(r"\d:\d{2}\s*[AP]M", re.I)
 
 
+def _link_key(link: Any) -> str:
+    """A link without its query, fragment, trailing slash or http/https, for comparing.
+
+    Only event pages count: a link that is a site's home page (the fallback when a
+    source gives none) would tie unrelated events together.
+    """
+    s = str(link or "").split("#", 1)[0].split("?", 1)[0].strip().lower()
+    s = re.sub(r"^https?://(www\.)?", "", s).rstrip("/")
+    return s if "/" in s else ""
+
+
 def _old_event_ids(rows: List[Dict[str, Any]], run_started: datetime, today: Optional[datetime] = None) -> List[str]:
     """IDs of rows dated more than PRUNE_AFTER_DAYS ago that this run didn't refresh.
 
@@ -528,6 +539,16 @@ def _old_event_ids(rows: List[Dict[str, Any]], run_started: datetime, today: Opt
     today = today or datetime.now()
     cutoff = (datetime(today.year, today.month, today.day) - timedelta(days=PRUNE_AFTER_DAYS)).strftime("%Y-%m-%d")
     undated_cutoff = run_started - timedelta(days=UNDATED_STALE_DAYS)
+    # (source, link) pairs this run saved with a real day. A source that now reads an event's
+    # date (Eventbrite's "Saturday • 9 PM" cards from Jan 1 2027) saves it under a
+    # new ID, so the undated copy of the same link would show as ongoing for a week.
+    dated_links = set()
+    for row in rows:
+        updated = _parse_timestamp(row.get("updated_at"))
+        link = _link_key(row.get("link"))
+        if (link and updated is not None and updated >= run_started
+                and _DAY_KEY_RE.fullmatch(extract_calendar_date(str(row.get("date") or ""), today=today))):
+            dated_links.add((row.get("source"), link))
     old_ids = []
     for row in rows:
         rid = str(row.get("id") or "")
@@ -559,6 +580,10 @@ def _old_event_ids(rows: List[Dict[str, Any]], run_started: datetime, today: Opt
             continue
         day = extract_calendar_date(str(row.get("date") or ""), today=today)
         if not _DAY_KEY_RE.fullmatch(day):
+            link = _link_key(row.get("link"))
+            if link and not refreshed and (row.get("source"), link) in dated_links:
+                old_ids.append(rid)
+                continue
             # No real day (weekly, "Ongoing", TBA, an old "Today 2 PM"): kept while
             # a source still lists it, removed once none has for a week.
             if updated is not None and updated < undated_cutoff:
